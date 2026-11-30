@@ -18,5 +18,6 @@
   </ol>
 </details>
 {% endif %}
-<p class="muted" style="margin:8px 0 0">{% t "{model} · {s} 秒。AI 可能出錯：請按 [1] [2] 等出處開啟 PDF 核對原文。" model=answer.model s=answer.seconds %}</p>
+<p class="muted" style="margin:8px 0 0">{% t "{model} · {s} 秒。AI 可能出錯：請按 [1] [2] 等出處開啟 PDF 核對原文。" model=answer.model s=answer.seconds %}
+  {% if q %}<a href="{% url 'report_chat_new' %}?q={{ q|urlencode }}">{% t "想追問？在 AI 對話中問 →" %}</a>{% endif %}</p>
 {% endif %}

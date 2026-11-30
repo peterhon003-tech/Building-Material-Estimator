@@ -22,7 +22,7 @@ from estimator.models import ActivityLog
 
 from .embeddings import EmbeddingError, embed, embed_query
 from .links import reports_for
-from .models import EMBED_DIM, Report, ReportChunk, ReportQuestion
+from .models import EMBED_DIM, Report, ReportChat, ReportChunk, ReportQuestion
 from .processing import (ReportFileError, chunk_text, claim_next_report, extract_pages,
                          process_report, reset_stuck_reports)
 from .search import highlight, query_terms, search
@@ -133,7 +133,9 @@ class TempPrivateDirMixin:
         super().setUp()
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        override = override_settings(FB_PRIVATE_DIR=self.tmp)
+        # 測試不可以連接真正的 Ollama（Docker 內連得到，會令測試變慢及結果不定）
+        override = override_settings(FB_PRIVATE_DIR=self.tmp, FB_OLLAMA_URL="http://ollama.invalid:11434",
+                                     FB_REPORT_SUMMARY=False)
         override.enable()
         self.addCleanup(override.disable)
 
@@ -879,7 +881,7 @@ class AnswerTests(ReportTestData, TestCase):
     def test_prompt_has_numbered_sources_and_rules(self):
         from .answer import Source, build_messages
         ReportChunk.objects.filter(pk=self.hits[0].chunk.pk).update(ocr=True)
-        sources = [Source(i, ReportChunk.objects.get(pk=h.chunk.pk)) for i, h in enumerate(self.hits, start=1)]
+        sources = [Source.from_chunk(i, ReportChunk.objects.get(pk=h.chunk.pk)) for i, h in enumerate(self.hits, start=1)]
         messages = build_messages("RHS 跨度幾多？", sources, "zh")
         system, user = messages[0]["content"], messages[1]["content"]
         self.assertIn("報告中找不到相關資料。", system)
@@ -1010,3 +1012,214 @@ class AnswerViewTests(ReportTestData, TestCase):
         self.client.login(username="ai_est", password=PW)
         self.assertEqual(self.client.get(reverse("report_answer")).status_code, 405)
         self.assertEqual(self.client.post(reverse("report_answer"), {"q": ""}).status_code, 400)
+
+
+# ---------- 報告摘要、AI 對話 ----------
+
+def no_vectors():
+    return mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down"))
+
+
+class SummaryTests(ReportTestData, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+
+    def test_page_batches(self):
+        from .summary import page_batches
+        batches = page_batches(self.report, limit=10000)
+        self.assertEqual(len(batches), 1)
+        self.assertIn("[p.1]", batches[0])
+        self.assertIn("[p.3]", batches[0])
+        self.assertEqual(len(page_batches(self.report, limit=60)), 2)     # 每頁一批
+
+    def test_summarize_report(self):
+        from .summary import summarize_report
+        replies = ["- Ceiling membrane tested for 2 hours (p.1)", "NONE",
+                   "System\n- Ceiling membrane, 2 hours (p.1)"]
+        with override_settings(FB_SUMMARY_BATCH_CHARS=60), \
+                mock.patch("reports.summary.chat", side_effect=replies) as spy:
+            summarize_report(self.report)
+        self.assertEqual(spy.call_count, 3)          # 2 批 + 1 次合併
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.summary, "System\n- Ceiling membrane, 2 hours (p.1)")
+        self.assertEqual(self.report.summary_model, settings.FB_CHAT_MODEL)
+        self.assertIsNotNone(self.report.summarized_at)
+        self.assertIn("R23D34-1A", spy.call_args_list[0][0][0][1]["content"])
+
+    @override_settings(FB_REPORT_SUMMARY=True)
+    def test_summary_waits_when_ollama_down(self):
+        from .summary import summarize_next
+        with mock.patch("reports.summary.chat", side_effect=EmbeddingError("連接不到 Ollama")):
+            with self.assertRaises(EmbeddingError):
+                summarize_next()
+        self.report.refresh_from_db()
+        self.assertIsNone(self.report.summarized_at)
+        self.assertIn("稍後自動重試", self.report.summary_error)
+
+    @override_settings(FB_REPORT_SUMMARY=True)
+    def test_worker_writes_summaries(self):
+        out = io.StringIO()
+        with mock.patch("reports.summary.chat", return_value="System\n- x (p.1)"):
+            call_command("process_reports", stdout=out)
+        self.assertIn("已寫好摘要", out.getvalue())
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.summary, "System\n- x (p.1)")
+        # 重新處理報告 → 摘要清除，稍後再寫
+        Report.objects.filter(pk=self.report.pk).update(status=Report.PENDING)
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.summary, "")
+        self.assertIsNone(self.report.summarized_at)
+
+
+@override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_ANSWER_SOURCES=3)
+class ChatLogicTests(ReportTestData, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user("chat_u", password=PW)
+        self.report = self.make_report(brand="Promat")
+        self.other = self.make_report(pages=["Partition wall with studs at 600 mm centres, 4 hours."],
+                                      filename="R99X01-1A other.pdf")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+            process_report(claim_next_report())
+        Report.objects.filter(pk=self.report.pk).update(summary="System\n- Ceiling membrane 2 hours (p.1)")
+
+    def test_mentioned_reports(self):
+        from .chat import mentioned_reports
+        self.assertEqual(mentioned_reports("總結 r23d34-1a"), [self.report])
+        self.assertEqual(mentioned_reports("what is the span"), [])
+
+    def test_rewrite_query(self):
+        from .chat import rewrite_query
+        self.assertEqual(rewrite_query("RHS span?", []), "RHS span?")
+        history = [{"role": "user", "content": "2 小時天花用甚麼板？"}, {"role": "assistant", "content": "…"}]
+        with mock.patch("reports.answer.chat", return_value="Query: 4 小時天花用甚麼板"):
+            self.assertEqual(rewrite_query("那 4 小時呢？", history), "4 小時天花用甚麼板")
+        with mock.patch("reports.answer.chat", side_effect=EmbeddingError("down")):
+            self.assertEqual(rewrite_query("那 4 小時呢？", history), "2 小時天花用甚麼板？ 那 4 小時呢？")
+
+    def test_summary_mode_uses_report_summary(self):
+        from .chat import gather_sources
+        with no_vectors():
+            sources, mode, note = gather_sources("總結 R23D34-1A", "總結 R23D34-1A", {})
+        self.assertEqual(mode, "summary")
+        self.assertEqual(sources[0].kind, "summary")
+        self.assertEqual(sources[0].number, 1)
+        self.assertTrue(all(s.report == self.report for s in sources))
+
+    def test_mentioned_report_limits_search(self):
+        from .chat import gather_sources
+        with no_vectors():
+            sources, mode, _ = gather_sources("R99X01-1A studs", "R99X01-1A studs", {})
+        self.assertEqual(mode, "search")
+        self.assertTrue(sources)
+        self.assertTrue(all(s.report == self.other for s in sources))
+
+    def test_run_turn_with_follow_up_and_general_knowledge(self):
+        from .chat import message_html, new_chat, run_turn
+        chat = new_chat(self.user, "RHS span?")
+        with no_vectors(), mock.patch("reports.answer.chat", return_value="RHS span up to 4000 mm [1]."):
+            first = run_turn(chat, "RHS span?", {})
+        self.assertEqual(first.search_query, "RHS span?")         # 第一條問題不用改寫
+        self.assertEqual(first.cited, [1])
+        replies = ["RHS span 4 hours", "The reports do not contain this information. "
+                                       "(General knowledge) Longer spans usually need bigger RHS."]
+        with no_vectors(), mock.patch("reports.answer.chat", side_effect=replies) as spy:
+            second = run_turn(chat, "And for 4 hours?", {})
+        self.assertEqual(second.search_query, "RHS span 4 hours")
+        self.assertTrue(second.general)
+        self.assertNotIn("no sources", second.warnings)          # 用了一般知識並有標明，不算「沒有出處」
+        self.assertNotIn("沒有註明出處", second.warnings)
+        answer_messages = spy.call_args_list[1][0][0]
+        roles = [m["role"] for m in answer_messages]
+        self.assertEqual(roles, ["system", "user", "assistant", "user"])     # 有上文
+        self.assertIn("General knowledge", answer_messages[0]["content"])
+        html = str(message_html(second))
+        self.assertIn('<span class="gk">General knowledge</span>', html)
+        self.assertEqual(chat.messages.count(), 4)
+
+    def test_summary_source_link_has_no_page(self):
+        from .chat import message_html, new_chat, run_turn
+        chat = new_chat(self.user, "總結 R23D34-1A")
+        with no_vectors(), mock.patch("reports.answer.chat", return_value="天花系統，2 小時 [1]。"):
+            msg = run_turn(chat, "總結 R23D34-1A", {})
+        self.assertEqual(msg.mode, "summary")
+        self.assertEqual(msg.sources[0]["kind"], "summary")
+        self.assertIn(f'href="/reports/{self.report.pk}/pdf/"', str(message_html(msg)))
+
+
+@override_settings(FB_DEFAULT_LANGUAGE="zh-hant", FB_CHAT_MODEL="qwen2.5:3b")
+class ChatViewTests(ReportTestData, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_data", verbosity=0)
+        cls.estimator = User.objects.create_user("chat_est", password=PW)
+        cls.estimator.groups.add(Group.objects.get(name="估價員"))
+        cls.other = User.objects.create_user("chat_other", password=PW)
+        cls.other.groups.add(Group.objects.get(name="估價員"))
+        cls.plain = User.objects.create_user("chat_plain", password=PW)
+
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+
+    def send(self, message, **data):
+        with no_vectors(), mock.patch("reports.answer.chat", return_value="RHS 跨度最多 4000 mm [1]。"):
+            return self.client.post(reverse("report_chat_send"), {"message": message, "general": "1", **data})
+
+    def test_permissions(self):
+        url = reverse("report_chat_new")
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.login(username="chat_plain", password=PW)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.login(username="chat_est", password=PW)
+        self.assertContains(self.client.get(url), "AI 對話")
+
+    @override_settings(FB_CHAT_MODEL="")
+    def test_disabled(self):
+        self.client.login(username="chat_est", password=PW)
+        self.assertEqual(self.client.get(reverse("report_chat_new")).status_code, 404)
+
+    def test_send_and_follow_up(self):
+        self.client.login(username="chat_est", password=PW)
+        data = self.send("RHS 跨度幾多？").json()
+        self.assertTrue(data["created"])
+        self.assertIn("4000 mm", data["html"])
+        self.assertIn("RHS 跨度幾多？", data["html"])
+        chat = ReportChat.objects.get(pk=data["chat"])
+        self.assertEqual((chat.user, chat.title), (self.estimator, "RHS 跨度幾多？"))
+        data2 = self.send("那 4 小時呢？", chat=str(chat.pk)).json()
+        self.assertFalse(data2["created"])
+        self.assertEqual(chat.messages.count(), 4)
+        page = self.client.get(reverse("report_chat", args=[chat.pk]))
+        self.assertContains(page, "那 4 小時呢？")
+        self.assertContains(page, f"/reports/{self.report.pk}/pdf/?page=3#page=3")
+        self.assertTrue(ActivityLog.objects.filter(action="report_answer").exists())
+
+    def test_cannot_see_other_users_chat(self):
+        self.client.login(username="chat_est", password=PW)
+        chat_id = self.send("RHS 跨度幾多？").json()["chat"]
+        self.client.login(username="chat_other", password=PW)
+        self.assertEqual(self.client.get(reverse("report_chat", args=[chat_id])).status_code, 404)
+        self.assertEqual(self.send("x", chat=str(chat_id)).status_code, 404)
+        self.assertEqual(self.client.post(reverse("report_chat_delete", args=[chat_id])).status_code, 404)
+
+    def test_delete(self):
+        self.client.login(username="chat_est", password=PW)
+        chat_id = self.send("RHS 跨度幾多？").json()["chat"]
+        self.client.post(reverse("report_chat_delete", args=[chat_id]))
+        self.assertFalse(ReportChat.objects.filter(pk=chat_id).exists())
+
+    def test_ai_text_is_escaped_in_chat(self):
+        self.client.login(username="chat_est", password=PW)
+        with no_vectors(), mock.patch("reports.answer.chat", return_value="<img src=x onerror=alert(1)> [1]"):
+            data = self.client.post(reverse("report_chat_send"), {"message": "<b>hi</b>"}).json()
+        self.assertNotIn("<img src=x", data["html"])
+        self.assertNotIn("<b>hi</b>", data["html"])

@@ -15,6 +15,7 @@ from django.db import DatabaseError, close_old_connections
 from reports.embeddings import EmbeddingError
 from reports.processing import (claim_next_report, embed_missing, process_report, reset_stuck_reports,
                                 vectors_enabled)
+from reports.summary import summarize_next
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,10 @@ class Command(BaseCommand):
                     filled += n
                 if filled:
                     self.stdout.write(f"已補上 {filled} 段的向量。")
+            try:
+                self.fill_summaries(reconnect=False)
+            except EmbeddingError as e:
+                self.stderr.write(f"暫時未能產生報告摘要：{e}")
             return
 
         self.stdout.write(f"報告處理程序已啟動，每 {interval} 秒檢查一次。"
@@ -51,6 +56,7 @@ class Command(BaseCommand):
             try:
                 self.run_pending()
                 self.fill_vectors()
+                self.fill_summaries()
                 backoff = interval
                 time.sleep(interval)
             except EmbeddingError as e:
@@ -90,7 +96,17 @@ class Command(BaseCommand):
             self.stdout.write(f"  → {report.get_status_display()} {report.error}".rstrip())
             done += 1
 
-    def fill_vectors(self):
+    def fill_summaries(self, reconnect=True):
+        """為未有摘要的報告寫摘要（一次一份；中間先處理新上載的報告和向量）。"""
+        while True:
+            report = summarize_next()
+            if report is None:
+                return
+            self.stdout.write(f"已寫好摘要：#{report.pk} {report}")
+            self.run_pending(reconnect=reconnect)
+            self.fill_vectors(reconnect=reconnect)
+
+    def fill_vectors(self, reconnect=True):
         """補上未計算的向量（每次 64 段，中間會先處理新上載的報告）。"""
         if not vectors_enabled():
             return
@@ -99,4 +115,4 @@ class Command(BaseCommand):
             if not n:
                 return
             self.stdout.write(f"已補上 {n} 段的向量")
-            self.run_pending()          # 中途有新上載的報告，先處理
+            self.run_pending(reconnect=reconnect)          # 中途有新上載的報告，先處理

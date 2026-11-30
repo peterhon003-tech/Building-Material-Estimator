@@ -7,12 +7,14 @@ from django.http import FileResponse, Http404, JsonResponse
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.conf import settings
 
 from estimator.i18n import tr
 
 from . import answer as ai
-from .models import Report, ReportQuestion
+from . import chat as chat_logic
+from .models import Report, ReportChat, ReportQuestion
 from .search import search
 from .uploads import save_report_file
 
@@ -71,13 +73,12 @@ def report_answer(request):
         user=request.user, question=q,
         filters={"brand": brand, "report": report_id, "expired": include_expired},
         answer=answer.text,
-        sources=[{"n": s.number, "report": s.report.pk, "report_no": s.report.report_no,
-                  "page": s.page_no, "chunk": s.chunk.pk} for s in answer.sources],
+        sources=[s.as_json() for s in answer.sources],
         cited=answer.cited, not_found=answer.not_found,
         warnings="\n".join(answer.warnings), error=answer.error,
         model=answer.model, seconds=answer.seconds,
     )
-    html = render_to_string("reports/_answer.html", {"answer": answer, "search_warning": result.warning},
+    html = render_to_string("reports/_answer.html", {"answer": answer, "search_warning": result.warning, "q": q},
                             request=request)
     return JsonResponse({"html": html})
 
@@ -158,3 +159,67 @@ def report_upload(request):
         "form": request.POST if request.method == "POST" else {},
         "can_manage": request.user.has_perm("reports.change_report") and request.user.is_staff,
     })
+
+
+# ---------- AI 對話 ----------
+
+def _chat_filters(data):
+    _, brand, report_id, include_expired = _search_params(data)
+    return {"brand": brand, "report": report_id, "expired": include_expired}
+
+
+def _message_context(message):
+    return {"m": message, "html": chat_logic.message_html(message) if message.role == "assistant" else None,
+            "warnings": [w for w in message.warnings.splitlines() if w]}
+
+
+@login_required
+@permission_required(VIEW_PERM, raise_exception=True)
+def report_chat(request, pk=None):
+    if not ai.enabled():
+        raise Http404
+    chats = ReportChat.objects.filter(user=request.user)[:30]
+    current = get_object_or_404(ReportChat, pk=pk, user=request.user) if pk else None
+    messages_ = [_message_context(m) for m in current.messages.all()] if current else []
+    reports = _visible_reports().filter(status=Report.READY)
+    return render(request, "reports/chat.html", {
+        "chats": chats, "current": current, "chat_messages": messages_,
+        "prefill": request.GET.get("q", "")[:200],
+        "brands": sorted({b for b in reports.values_list("brand", flat=True) if b}),
+        "reports": reports.order_by("brand", "report_no", "title"),
+        "chat_model": settings.FB_CHAT_MODEL,
+    })
+
+
+@require_POST
+@login_required
+@permission_required(VIEW_PERM, raise_exception=True)
+def report_chat_send(request):
+    """送出一個問題，回傳問題和 AI 回答的 HTML。"""
+    if not ai.enabled():
+        return JsonResponse({"error": tr("未設定 AI 回答。")}, status=404)
+    question = request.POST.get("message", "").strip()[:500]
+    if not question:
+        return JsonResponse({"error": tr("請輸入問題。")}, status=400)
+    chat_id = request.POST.get("chat", "")
+    if chat_id.isdigit():
+        current = get_object_or_404(ReportChat, pk=int(chat_id), user=request.user)
+        created = False
+    else:
+        current = chat_logic.new_chat(request.user, question)
+        created = True
+    reply = chat_logic.run_turn(current, question, _chat_filters(request.POST),
+                                allow_general=request.POST.get("general") == "1")
+    user_msg = current.messages.filter(role="user").order_by("-id").first()
+    html = "".join(render_to_string("reports/_chat_message.html", _message_context(m), request=request)
+                   for m in (user_msg, reply))
+    return JsonResponse({"chat": current.pk, "url": reverse("report_chat", args=[current.pk]),
+                         "title": current.title, "created": created, "html": html})
+
+
+@require_POST
+@login_required
+@permission_required(VIEW_PERM, raise_exception=True)
+def report_chat_delete(request, pk):
+    get_object_or_404(ReportChat, pk=pk, user=request.user).delete()
+    return redirect("report_chat_new")

@@ -9,7 +9,7 @@ from django.utils.html import format_html
 
 from estimator.i18n import tl, tr
 
-from .models import Report, ReportQuestion
+from .models import Report, ReportChat, ReportChatMessage, ReportQuestion
 
 
 @admin.register(Report)
@@ -22,10 +22,23 @@ class ReportAdmin(admin.ModelAdmin):
     search_fields = ["title", "report_no", "brand", "lab", "original_name"]
     fields = ["title", "report_no", "brand", "lab", "issue_date", "valid_until", "active", "open_pdf",
               "auto_display", "original_name", "status", "error", "pages", "text_pages", "ocr_pages",
-              "embed_model", "sha256", "uploaded_by", "uploaded_at", "processed_at"]
+              "embed_model", "summary_display", "summary_model", "summarized_at", "summary_error",
+              "sha256", "uploaded_by", "uploaded_at", "processed_at"]
     readonly_fields = ["open_pdf", "auto_display", "original_name", "status", "error", "pages", "text_pages",
-                       "ocr_pages", "embed_model", "sha256", "uploaded_by", "uploaded_at", "processed_at"]
-    actions = ["reprocess", "show_reports", "hide_reports"]
+                       "ocr_pages", "embed_model", "summary_display", "summary_model", "summarized_at",
+                       "summary_error", "sha256", "uploaded_by", "uploaded_at", "processed_at"]
+    actions = ["reprocess", "resummarize", "show_reports", "hide_reports"]
+
+    @admin.display(description=tl("報告摘要"))
+    def summary_display(self, obj):
+        if obj and obj.summary:
+            return format_html('<div style="white-space:pre-wrap; max-width:900px">{}</div>', obj.summary)
+        return tr("（未有摘要：worker 會在背景產生）")
+
+    @admin.action(description=tl("重新產生所選報告的摘要"))
+    def resummarize(self, request, queryset):
+        n = queryset.update(summary="", summary_model="", summarized_at=None, summary_error="")
+        self.message_user(request, tr("{n} 份報告會在背景重新產生摘要。", n=n))
 
     @admin.display(description=tl("頁數（有文字／全部）"))
     def pages_display(self, obj):
@@ -93,6 +106,36 @@ class ReportQuestionAdmin(admin.ModelAdmin):
     @admin.display(description=tl("警告"), boolean=True)
     def has_warning(self, obj):
         return bool(obj.warnings or obj.error)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+class ReportChatMessageInline(admin.TabularInline):
+    model = ReportChatMessage
+    extra = 0
+    can_delete = False
+    fields = ["created_at", "role", "content", "search_query", "mode", "cited", "general", "warnings", "error", "seconds"]
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ReportChat)
+class ReportChatAdmin(admin.ModelAdmin):
+    """AI 對話紀錄：只可查看（用來檢查答案質素）。"""
+    list_display = ["updated_at", "user", "title", "message_count"]
+    search_fields = ["title", "messages__content"]
+    readonly_fields = ["user", "title", "created_at", "updated_at"]
+    inlines = [ReportChatMessageInline]
+
+    @admin.display(description=tl("訊息數目"))
+    def message_count(self, obj):
+        return obj.messages.count()
 
     def has_add_permission(self, request):
         return False

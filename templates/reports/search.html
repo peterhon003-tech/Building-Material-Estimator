@@ -17,7 +17,8 @@
   .ai .warnbox { margin-top:8px; }
 </style>
 <h1>{% t "測試報告" %}</h1>
-{% if can_upload %}<p><a class="btn secondary" href="{% url 'report_upload' %}">{% t "上載報告" %}</a></p>{% endif %}
+<p>{% if answer_enabled %}<a class="btn" href="{% url 'report_chat_new' %}">{% t "AI 對話" %}</a> {% endif %}
+   {% if can_upload %}<a class="btn secondary" href="{% url 'report_upload' %}">{% t "上載報告" %}</a>{% endif %}</p>
 
 <form method="get" class="card row" style="padding:10px 16px">
   <label style="flex:1; min-width:260px">{% t "搜尋" %}
@@ -45,10 +46,11 @@
 {% if result %}
   {% if answer_enabled and result.hits %}
   <div class="ai" id="ai-box">
-    <h2>{% t "AI 回答" %} <span class="muted" style="font-weight:normal">（{{ chat_model }}，{% t "第二階段，試用" %}）</span></h2>
+    <h2>{% t "AI 回答" %} <span class="muted" style="font-weight:normal">· {{ chat_model }} · {% t "第二階段，試用" %}</span></h2>
     <div id="ai-result">
       <button type="button" class="btn secondary" id="ai-btn">{% t "請 AI 根據報告回答" %}</button>
       <span class="muted">{% t "AI 只會用下面找到的原文作答，並註明出處；約需 10–40 秒。" %}</span>
+      <br><a href="{% url 'report_chat_new' %}?q={{ q|urlencode }}">{% t "想追問？在 AI 對話中問 →" %}</a>
     </div>
   </div>
   <form id="ai-form" hidden>{% csrf_token %}

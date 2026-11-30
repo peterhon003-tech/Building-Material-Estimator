@@ -1,0 +1,27 @@
+{% load fb %}{% if m.role == "user" %}
+<div class="msg-row user"><div class="bubble user">{{ m.content|linebreaksbr }}</div></div>
+{% else %}
+<div class="msg-row ai"><div class="bubble ai">
+  {% if m.error %}
+    <div class="warnbox" style="margin:0">{% t "AI 暫時未能回答：" %}{{ m.error }}</div>
+  {% else %}
+    <div class="ai-text">{{ html }}</div>
+    {% for w in warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
+    {% if m.sources %}
+    <details class="ai-sources">
+      <summary>{% t "出處（{n}）" n=m.sources|length %}{% if m.mode == "summary" %} · {% t "用了報告摘要" %}{% endif %}</summary>
+      <ol>
+      {% for s in m.sources %}
+        <li value="{{ s.n }}" class="{% if s.n in m.cited %}used{% endif %}">
+          <a href="{% url 'report_pdf' s.report %}{% if s.page %}?page={{ s.page }}#page={{ s.page }}{% endif %}" target="_blank" rel="noopener">{{ s.label }} · {% if s.page %}{% t "第 {n} 頁" n=s.page %}{% else %}{% t "報告摘要" %}{% endif %}</a>
+          {% if s.ocr %}<span class="muted">（{% t "OCR 文字" %}）</span>{% endif %}
+          {% if s.n in m.cited %}<span class="tag">{% t "已引用" %}</span>{% endif %}
+        </li>
+      {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+    <div class="muted meta">{{ m.model }} · {% t "{s} 秒" s=m.seconds %}{% if m.search_query %} · {% t "搜尋：" %}{{ m.search_query }}{% endif %}</div>
+  {% endif %}
+</div></div>
+{% endif %}

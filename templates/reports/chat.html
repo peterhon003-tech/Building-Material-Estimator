@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% load fb %}
+{% block title %}{% t "AI 對話" %} · {% t "防火板計價系統" %}{% endblock %}
+{% block content %}
+<style>
+  .chat-wrap { display:flex; gap:20px; align-items:flex-start; }
+  .chat-list { width:230px; flex-shrink:0; font-size:14px; }
+  .chat-list ul { list-style:none; padding:0; margin:8px 0; }
+  .chat-list li a { display:block; padding:5px 8px; border-radius:6px; text-decoration:none; color:var(--ink);
+                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chat-list li a.on, .chat-list li a:hover { background:var(--bg); }
+  .chat-main { flex:1; min-width:0; }
+  #thread { min-height:200px; margin-bottom:12px; }
+  .msg-row { display:flex; margin:10px 0; }
+  .msg-row.user { justify-content:flex-end; }
+  .bubble { border-radius:10px; padding:10px 14px; max-width:85%; }
+  .bubble.user { background:#24292f; color:#fff; }
+  .bubble.ai { background:#f4f8ff; border:1px solid #b6d4fe; }
+  .ai-text { line-height:1.7; }
+  a.cite { text-decoration:none; font-size:12px; vertical-align:super; padding:0 1px; }
+  .gk { display:inline-block; font-size:12px; background:#fff1e5; color:#953800; border:1px solid #ffb77c;
+        border-radius:4px; padding:0 5px; margin-right:3px; }
+  .ai-sources { margin-top:8px; font-size:13px; }
+  .ai-sources li.used a { font-weight:600; }
+  .bubble .warnbox { margin-top:8px; }
+  .meta { font-size:12px; margin-top:6px; }
+  #ask textarea { width:100%; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:6px; resize:vertical; }
+</style>
+<h1>{% t "AI 對話" %} <span class="muted" style="font-size:14px; font-weight:normal">（{{ chat_model }}）</span></h1>
+<p class="muted">{% t "可以追問，例如先問「2 小時天花用甚麼板？」再問「那 4 小時呢？」；也可以要求總結或比較報告，例如「總結 R22F02-1A」「比較 R22F02-1A 和 R22F02-2A」。" %}<br>
+{% t "報告內容會註明出處 [1] [2]，按一下開啟 PDF 該頁。標示「一般知識」的句子不是來自報告，可能有錯。" %}</p>
+
+<div class="chat-wrap">
+  <aside class="chat-list card">
+    <a class="btn secondary" href="{% url 'report_chat_new' %}">＋ {% t "新對話" %}</a>
+    <ul id="chat-list">
+      {% for c in chats %}<li><a href="{% url 'report_chat' c.pk %}" class="{% if current and c.pk == current.pk %}on{% endif %}" title="{{ c.title }}">{{ c.title }}</a></li>
+      {% empty %}<li class="muted">{% t "未有對話" %}</li>{% endfor %}
+    </ul>
+    <a class="muted" href="{% url 'report_search' %}">← {% t "測試報告搜尋" %}</a>
+  </aside>
+
+  <section class="chat-main">
+    <div id="thread">
+      {% for item in chat_messages %}{% include "reports/_chat_message.html" with m=item.m html=item.html warnings=item.warnings %}{% endfor %}
+    </div>
+    <form id="ask" class="card">
+      {% csrf_token %}
+      <input type="hidden" name="chat" value="{{ current.pk|default_if_none:'' }}">
+      <textarea name="message" rows="3" maxlength="500" required placeholder="{% t "輸入問題，按 Enter 送出（Shift+Enter 換行）" %}">{{ prefill }}</textarea>
+      <div class="row" style="margin-top:8px">
+        <label>{% t "品牌" %}
+          <select name="brand"><option value="">{% t "全部" %}</option>
+            {% for b in brands %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select>
+        </label>
+        <label>{% t "報告" %}
+          <select name="report" style="max-width:260px"><option value="">{% t "全部" %}</option>
+            {% for r in reports %}<option value="{{ r.pk }}">{{ r.label }}</option>{% endfor %}</select>
+        </label>
+        <label style="flex-direction:row; align-items:center; gap:6px"><input type="checkbox" name="expired" value="1"> {% t "包括已過期報告" %}</label>
+        <label style="flex-direction:row; align-items:center; gap:6px"><input type="checkbox" name="general" value="1" checked> {% t "容許 AI 用一般知識補充" %}</label>
+        <button class="btn" type="submit" id="send">{% t "送出" %}</button>
+        {% if current %}<button class="btn secondary" type="submit" form="delete-form">{% t "刪除這個對話" %}</button>{% endif %}
+      </div>
+    </form>
+    {% if current %}<form id="delete-form" method="post" action="{% url 'report_chat_delete' current.pk %}"
+          onsubmit="return confirm('{% filter escapejs %}{% t "確定刪除這個對話？" %}{% endfilter %}')">{% csrf_token %}</form>{% endif %}
+  </section>
+</div>
+<script>
+(function () {
+  var form = document.getElementById("ask"), thread = document.getElementById("thread");
+  var box = form.querySelector("textarea"), send = document.getElementById("send");
+  var waiting = "{% filter escapejs %}{% t "AI 正在搜尋報告和思考，請稍候……（約 10–60 秒）" %}{% endfilter %}";
+  var failed = "{% filter escapejs %}{% t "AI 暫時未能回答，請稍後再試。" %}{% endfilter %}";
+  function bubble(cls, text) {
+    var row = document.createElement("div"); row.className = "msg-row " + cls;
+    var b = document.createElement("div"); b.className = "bubble " + cls; b.textContent = text;
+    row.appendChild(b); thread.appendChild(row); return row;
+  }
+  window.scrollTo(0, document.body.scrollHeight);
+  box.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+  });
+  form.addEventListener("submit", function (e) {
+    if (e.submitter && e.submitter.form && e.submitter.form.id === "delete-form") return;
+    e.preventDefault();
+    var text = box.value.trim(); if (!text) return;
+    var data = new FormData(form);
+    var mine = bubble("user", text), wait = bubble("ai", waiting);
+    box.value = ""; send.disabled = true;
+    window.scrollTo(0, document.body.scrollHeight);
+    fetch("{% url 'report_chat_send' %}", {method: "POST", body: data, credentials: "same-origin"})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.html) { wait.firstChild.textContent = d.error || failed; return; }
+        mine.remove(); wait.remove();
+        thread.insertAdjacentHTML("beforeend", d.html);
+        form.querySelector("input[name=chat]").value = d.chat;
+        if (d.created) {
+          history.replaceState(null, "", d.url);
+          var li = document.createElement("li"), a = document.createElement("a");
+          a.href = d.url; a.textContent = d.title; a.className = "on"; li.appendChild(a);
+          var list = document.getElementById("chat-list"); list.insertBefore(li, list.firstChild);
+        }
+      })
+      .catch(function () { wait.firstChild.textContent = failed; })
+      .then(function () { send.disabled = false; box.focus(); window.scrollTo(0, document.body.scrollHeight); });
+  });
+})();
+</script>
+{% endblock %}

@@ -186,6 +186,8 @@ def process_report(report):
         report.error = "\n".join(notes) + _join(ocr_errors)
         report.embed_model = ""
         report.processed_at = timezone.now()
+        # 文字重新處理了，摘要要重新產生（worker 稍後會做）
+        report.summary, report.summary_model, report.summarized_at, report.summary_error = "", "", None, ""
         report.save()
     log.info("報告 %s 文字已存入：%s 頁、%s 段", report.pk, len(pages), len(rows))
 

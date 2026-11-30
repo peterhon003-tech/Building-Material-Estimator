@@ -79,7 +79,7 @@ def query_terms(query):
     return out[:MAX_TERMS]
 
 
-def base_queryset(brand="", report_id=None, include_expired=False):
+def base_queryset(brand="", report_id=None, include_expired=False, report_ids=None):
     from django.utils import timezone
 
     qs = ReportChunk.objects.filter(report__active=True, report__status=Report.READY)
@@ -87,6 +87,8 @@ def base_queryset(brand="", report_id=None, include_expired=False):
         qs = qs.filter(report__brand__iexact=brand)
     if report_id:
         qs = qs.filter(report_id=report_id)
+    if report_ids:
+        qs = qs.filter(report_id__in=report_ids)
     if not include_expired:
         qs = qs.filter(Q(report__valid_until__isnull=True) |
                        Q(report__valid_until__gte=timezone.localdate()))
@@ -125,12 +127,13 @@ def vector_ranking(qs, query, limit=CANDIDATES):
     return [(cid, 1 - float(dist)) for cid, dist in rows]
 
 
-def search(query, *, brand="", report_id=None, include_expired=False, limit=20, use_vector=True):
+def search(query, *, brand="", report_id=None, include_expired=False, limit=20, use_vector=True,
+           report_ids=None):
     result = SearchResult(terms=query_terms(query))
     query = query.strip()
     if not query:
         return result
-    qs = base_queryset(brand, report_id, include_expired)
+    qs = base_queryset(brand, report_id, include_expired, report_ids)
 
     keyword_ids = keyword_ranking(qs, result.terms)
     vector_rows = []
