@@ -149,16 +149,20 @@ FB_OLLAMA_URL = os.environ.get("FB_OLLAMA_URL", "http://host.docker.internal:114
 FB_EMBED_MODEL = os.environ.get("FB_EMBED_MODEL", "bge-m3")
 FB_OLLAMA_TIMEOUT = int(os.environ.get("FB_OLLAMA_TIMEOUT", "120"))
 # 搜尋時最多等 Ollama 多少秒（第一次要載入模型，約幾秒）；超過就只用關鍵字搜尋
-FB_OLLAMA_QUERY_TIMEOUT = int(os.environ.get("FB_OLLAMA_QUERY_TIMEOUT", "15"))
+FB_OLLAMA_QUERY_TIMEOUT = int(os.environ.get("FB_OLLAMA_QUERY_TIMEOUT", "25"))
 # AI 回答（第二階段）：本地生成模型根據搜尋到的原文寫出答案，每句註明出處
 FB_CHAT_MODEL = os.environ.get("FB_CHAT_MODEL", "qwen2.5:3b")    # 留空 = 不用 AI 回答
 FB_CHAT_TIMEOUT = int(os.environ.get("FB_CHAT_TIMEOUT", "40"))   # 秒；加上搜尋時間要比 gunicorn 的 60 秒短
 FB_CHAT_NUM_CTX = int(os.environ.get("FB_CHAT_NUM_CTX", "4096"))  # 模型一次讀多少 token（問題 + 原文 + 答案）
+FB_CHAT_MAX_TOKENS = int(os.environ.get("FB_CHAT_MAX_TOKENS", "700"))  # 答案最多多少 token（防止不停重複）
 FB_ANSWER_SOURCES = int(os.environ.get("FB_ANSWER_SOURCES", "6"))  # 給 AI 讀最相關的多少段原文
 FB_ANSWER_AUTO = os.environ.get("FB_ANSWER_AUTO", "0") == "1"      # 1 = 搜尋後自動產生 AI 回答
 # 整份報告的摘要（AI 對話「總結／比較」用），worker 在背景產生。0 = 不產生
 FB_REPORT_SUMMARY = os.environ.get("FB_REPORT_SUMMARY", "1") == "1"
-FB_SUMMARY_BATCH_CHARS = int(os.environ.get("FB_SUMMARY_BATCH_CHARS", "6000"))
+FB_SUMMARY_BATCH_CHARS = int(os.environ.get("FB_SUMMARY_BATCH_CHARS", "4000"))
+# 過去多少秒內有人搜尋或用 AI，worker 就暫停寫摘要，讓顯示卡先處理用家的問題
+FB_SUMMARY_IDLE_SECONDS = int(os.environ.get("FB_SUMMARY_IDLE_SECONDS", "120"))
+FB_SUMMARY_MAX_ATTEMPTS = int(os.environ.get("FB_SUMMARY_MAX_ATTEMPTS", "3"))   # 失敗多少次就略過
 FB_SUMMARY_TIMEOUT = int(os.environ.get("FB_SUMMARY_TIMEOUT", "180"))      # 背景工作，可以等久一點
 # OCR（文字辨識）：掃描的頁面用 Tesseract 讀出文字。0 = 不做 OCR
 FB_OCR_ENABLED = os.environ.get("FB_OCR_ENABLED", "1") == "1"

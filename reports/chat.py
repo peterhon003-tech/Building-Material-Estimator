@@ -53,7 +53,7 @@ def rewrite_query(question, history):
     try:
         query = ai.chat([{"role": "system", "content": REWRITE_PROMPT},
                          {"role": "user", "content": f"Conversation:\n{convo}\n\nLast question: {question}"}],
-                        timeout=15, temperature=0)
+                        timeout=15, temperature=0, max_tokens=80)
     except OllamaError:
         query = ""
     query = re.sub(r"^(?:query|search query|搜尋)\s*[:：]\s*", "", query.strip(), flags=re.I).strip().strip('"「」')

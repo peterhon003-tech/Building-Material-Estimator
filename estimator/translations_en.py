@@ -675,7 +675,7 @@ EN = {
     "可以用關鍵字（報告編號、型號、數字）或用自己的說法發問；中英文都可以。結果註明報告和頁數，請按「開啟 PDF」核對原文。":
         "Search by keywords (report no., model, numbers) or ask in your own words, in English or Chinese. Results show the report and page; click \"Open PDF\" to check the original.",
     "另有 {n} 份報告正在處理，完成後才搜尋得到。": "{n} more report(s) are being processed and can be searched when ready.",
-    "暫時未能使用意思搜尋（連接不到 Ollama），以下只是關鍵字搜尋的結果。": "Meaning search is unavailable right now (cannot reach Ollama). Showing keyword results only.",
+    "暫時未能使用意思搜尋（Ollama 太忙或連接不到），以下只是關鍵字搜尋的結果。": "Meaning search is unavailable right now (Ollama is busy or cannot be reached). Showing keyword results only.",
     "已過期": "Expired",
     "第 {n} 頁": "Page {n}",
     "開啟 PDF（第 {n} 頁）": "Open PDF (page {n})",
@@ -782,4 +782,5 @@ EN = {
     "AI 暫時未能回答，請稍後再試。": "The AI could not answer right now. Please try again later.",
     "這份報告的摘要還在產生中，AI 只用了部分原文作答，總結可能不完整。":
         "The summary of this report is still being created, so the AI used only some passages; the summary may be incomplete.",
+    "摘要失敗次數": "Summary failures",
 }

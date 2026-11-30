@@ -150,13 +150,17 @@ def build_messages(question, sources, lang, history=(), allow_general=False):
     return messages
 
 
-def chat(messages, timeout=None, temperature=0.1):
+def chat(messages, timeout=None, temperature=0.1, max_tokens=None):
+    """max_tokens：最多寫多少 token。細模型有時會不停重複，要設上限，否則會一直寫到超時。"""
+    options = {"temperature": temperature, "num_ctx": settings.FB_CHAT_NUM_CTX,
+               "num_predict": max_tokens or settings.FB_CHAT_MAX_TOKENS,
+               "repeat_penalty": 1.15}
     data = ollama_request("/api/chat", {
         "model": settings.FB_CHAT_MODEL,
         "messages": messages,
         "stream": False,
         "keep_alive": "10m",
-        "options": {"temperature": temperature, "num_ctx": settings.FB_CHAT_NUM_CTX},
+        "options": options,
     }, timeout=timeout or settings.FB_CHAT_TIMEOUT)
     return ((data.get("message") or {}).get("content") or "").strip()
 

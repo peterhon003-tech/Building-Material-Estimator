@@ -37,7 +37,7 @@ class ReportAdmin(admin.ModelAdmin):
 
     @admin.action(description=tl("重新產生所選報告的摘要"))
     def resummarize(self, request, queryset):
-        n = queryset.update(summary="", summary_model="", summarized_at=None, summary_error="")
+        n = queryset.update(summary="", summary_model="", summarized_at=None, summary_error="", summary_attempts=0)
         self.message_user(request, tr("{n} 份報告會在背景重新產生摘要。", n=n))
 
     @admin.display(description=tl("頁數（有文字／全部）"))

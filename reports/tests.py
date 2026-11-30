@@ -184,6 +184,14 @@ class EmbeddingClientTests(TestCase):
             with self.assertRaisesMessage(EmbeddingError, "連接不到 Ollama（http://ollama.test:11434/api/embed）"):
                 embed(["a"])
 
+    def test_timeout_is_explained(self):
+        def slow(req, timeout=None):
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        with mock.patch("urllib.request.urlopen", slow):
+            with self.assertRaisesMessage(EmbeddingError, "Ollama 回覆太慢"):
+                embed(["a"])
+
     def test_check_ollama_command(self):
         vectors = [unit_vector((0, 1.0)), unit_vector((0, 0.8), (1, 0.6)), unit_vector((1, 1.0))]
         out = io.StringIO()
@@ -952,6 +960,7 @@ class AnswerTests(ReportTestData, TestCase):
         self.assertEqual(payload["model"], "qwen2.5:3b")
         self.assertFalse(payload["stream"])
         self.assertEqual(payload["options"]["temperature"], 0.1)
+        self.assertEqual(payload["options"]["num_predict"], settings.FB_CHAT_MAX_TOKENS)   # 防止不停重複
         self.assertEqual(timeout, settings.FB_CHAT_TIMEOUT)
 
 
@@ -1058,6 +1067,36 @@ class SummaryTests(ReportTestData, TestCase):
         self.report.refresh_from_db()
         self.assertIsNone(self.report.summarized_at)
         self.assertIn("稍後自動重試", self.report.summary_error)
+        self.assertEqual(self.report.summary_attempts, 1)
+
+    @override_settings(FB_REPORT_SUMMARY=True, FB_SUMMARY_MAX_ATTEMPTS=2)
+    def test_summary_given_up_after_repeated_failures(self):
+        from .summary import summarize_next
+        with mock.patch("reports.summary.chat", side_effect=EmbeddingError("太慢")):
+            with self.assertRaises(EmbeddingError):
+                summarize_next()
+            self.assertEqual(summarize_next(), self.report)      # 第 2 次：略過，不再拋出錯誤
+            self.assertIsNone(summarize_next())                  # 沒有其他要寫
+        self.report.refresh_from_db()
+        self.assertIsNotNone(self.report.summarized_at)
+        self.assertEqual(self.report.summary, "")
+        self.assertIn("已略過", self.report.summary_error)
+
+    @override_settings(FB_REPORT_SUMMARY=True)
+    def test_summary_pauses_while_users_are_active(self):
+        from estimator.activity_log import record
+        from .summary import summarize_next
+        record("report_search", detail="q=span")
+        with mock.patch("reports.summary.chat") as spy:
+            self.assertIsNone(summarize_next())
+        spy.assert_not_called()
+
+    def test_summary_output_is_limited(self):
+        from .summary import summarize_report
+        with mock.patch("reports.summary.chat", return_value="- x (p.1)") as spy:
+            summarize_report(self.report)
+        self.assertEqual(spy.call_args_list[0][1]["max_tokens"], 350)
+        self.assertEqual(spy.call_args_list[-1][1]["max_tokens"], 700)
 
     @override_settings(FB_REPORT_SUMMARY=True)
     def test_worker_writes_summaries(self):

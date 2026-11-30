@@ -3,8 +3,10 @@
 一份報告有十幾至幾十頁，細模型一次讀不完，所以分兩步（map-reduce）：
 1. 逐批讀（每批約 FB_SUMMARY_BATCH_CHARS 字），每批寫出重點，每點附頁數 (p.N)；
 2. 把各批的重點合併成一份摘要（最多約 15 點）。
-每份報告大約要 1–3 分鐘，在背景做，不影響網站。Ollama 連接不到時稍後自動再試。
+每份報告大約要 1–3 分鐘，在背景做。有人正在搜尋或用 AI 時先暫停，讓顯示卡先處理用家的問題。
+Ollama 連接不到或太慢時稍後自動再試；失敗 FB_SUMMARY_MAX_ATTEMPTS 次就略過該報告。
 """
+import datetime
 import logging
 
 from django.conf import settings
@@ -64,7 +66,7 @@ def summarize_report(report):
     for batch in page_batches(report):
         text = chat([{"role": "system", "content": MAP_PROMPT},
                      {"role": "user", "content": f"{_header(report)}\n<<<\n{batch}\n>>>"}],
-                    timeout=settings.FB_SUMMARY_TIMEOUT, temperature=0)
+                    timeout=settings.FB_SUMMARY_TIMEOUT, temperature=0, max_tokens=350)
         if text and text.strip().upper() != "NONE":
             notes.append(text.strip())
     if not notes:
@@ -84,7 +86,8 @@ def summarize_report(report):
     report.summary = summary
     report.summary_model = settings.FB_CHAT_MODEL
     report.summarized_at = timezone.now()
-    report.save(update_fields=["summary", "summary_model", "summarized_at", "summary_error"])
+    report.summary_attempts = 0
+    report.save(update_fields=["summary", "summary_model", "summarized_at", "summary_error", "summary_attempts"])
     log.info("報告 %s 摘要完成（%s 字）", report.pk, len(summary))
     return summary
 
@@ -92,17 +95,26 @@ def summarize_report(report):
 def _reduce(report, notes):
     return chat([{"role": "system", "content": REDUCE_PROMPT},
                  {"role": "user", "content": f"{_header(report)}\nNotes:\n{notes}"}],
-                timeout=settings.FB_SUMMARY_TIMEOUT, temperature=0).strip()
+                timeout=settings.FB_SUMMARY_TIMEOUT, temperature=0, max_tokens=700).strip()
 
 
 def next_report_to_summarize():
     return (Report.objects.filter(status=Report.READY, summarized_at__isnull=True)
-            .order_by("uploaded_at", "id").first())
+            .order_by("summary_attempts", "uploaded_at", "id").first())
+
+
+def users_active():
+    """過去 FB_SUMMARY_IDLE_SECONDS 秒內有沒有人搜尋報告或用 AI。有的話先不寫摘要，讓顯示卡處理用家的問題。"""
+    from estimator.models import ActivityLog
+
+    since = timezone.now() - datetime.timedelta(seconds=settings.FB_SUMMARY_IDLE_SECONDS)
+    return ActivityLog.objects.filter(created_at__gte=since,
+                                      action__in=["report_search", "report_answer"]).exists()
 
 
 def summarize_next():
-    """為下一份未有摘要的報告寫摘要。回傳該報告，沒有就回傳 None。"""
-    if not summaries_enabled():
+    """為下一份未有摘要的報告寫摘要。回傳該報告；沒有要寫的、或有人正在使用系統，就回傳 None。"""
+    if not summaries_enabled() or users_active():
         return None
     report = next_report_to_summarize()
     if report is None:
@@ -110,6 +122,15 @@ def summarize_next():
     try:
         summarize_report(report)
     except OllamaError as e:
-        Report.objects.filter(pk=report.pk).update(summary_error=f"暫時未能產生摘要，稍後自動重試：{e}"[:300])
+        attempts = report.summary_attempts + 1
+        if attempts >= settings.FB_SUMMARY_MAX_ATTEMPTS:
+            # 多次失敗：略過這份報告，免得一直佔用顯示卡；可以在系統管理「重新產生摘要」
+            Report.objects.filter(pk=report.pk).update(
+                summary_attempts=attempts, summarized_at=timezone.now(),
+                summary_error=f"AI 試了 {attempts} 次都未能寫出摘要，已略過（可在系統管理重新產生）：{e}"[:300])
+            log.warning("報告 %s 摘要失敗 %s 次，略過：%s", report.pk, attempts, e)
+            return report
+        Report.objects.filter(pk=report.pk).update(
+            summary_attempts=attempts, summary_error=f"暫時未能產生摘要（第 {attempts} 次），稍後自動重試：{e}"[:300])
         raise
     return report

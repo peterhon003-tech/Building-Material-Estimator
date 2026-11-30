@@ -78,6 +78,7 @@ class Report(models.Model):
     summary_model = models.CharField(tl("摘要模型"), max_length=100, blank=True)
     summarized_at = models.DateTimeField(tl("摘要產生時間"), null=True, blank=True)
     summary_error = models.CharField(tl("摘要問題"), max_length=300, blank=True)
+    summary_attempts = models.PositiveSmallIntegerField(tl("摘要失敗次數"), default=0)
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
                                     null=True, blank=True, related_name="+",
                                     verbose_name=tl("上載者"))

@@ -102,7 +102,11 @@ class Command(BaseCommand):
             report = summarize_next()
             if report is None:
                 return
-            self.stdout.write(f"已寫好摘要：#{report.pk} {report}")
+            report.refresh_from_db()
+            if report.summary:
+                self.stdout.write(f"已寫好摘要：#{report.pk} {report}")
+            else:
+                self.stderr.write(f"未能寫摘要：#{report.pk} {report}：{report.summary_error}")
             self.run_pending(reconnect=reconnect)
             self.fill_vectors(reconnect=reconnect)
 

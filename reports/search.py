@@ -142,7 +142,7 @@ def search(query, *, brand="", report_id=None, include_expired=False, limit=20, 
             vector_rows = vector_ranking(qs, query)
             result.used_vector = True
         except EmbeddingError:
-            result.warning = "暫時未能使用意思搜尋（連接不到 Ollama），以下只是關鍵字搜尋的結果。"
+            result.warning = "暫時未能使用意思搜尋（Ollama 太忙或連接不到），以下只是關鍵字搜尋的結果。"
 
     hits = {}
     for rank, cid in enumerate(keyword_ids, start=1):

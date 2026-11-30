@@ -34,13 +34,16 @@ def _request(path, payload=None, timeout=None):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="GET" if data is None else "POST",
                                  headers={"Content-Type": "application/json"})
+    wait = timeout or settings.FB_OLLAMA_TIMEOUT
     try:
-        with urllib.request.urlopen(req, timeout=timeout or settings.FB_OLLAMA_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=wait) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")[:300]
         raise EmbeddingError(f"Ollama 回覆錯誤 {e.code}：{body}") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        if isinstance(e, TimeoutError) or "timed out" in str(e):
+            raise EmbeddingError(f"Ollama 回覆太慢（超過 {wait} 秒），可能正在處理其他工作（{url}）") from e
         raise EmbeddingError(f"連接不到 Ollama（{url}）：{e}") from e
     except ValueError as e:
         raise EmbeddingError(f"Ollama 的回覆不是 JSON：{e}") from e
