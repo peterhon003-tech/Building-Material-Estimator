@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     "estimator",
     "history",          # 自動計價紀錄（附加功能，可移除，見 README）
     "quotes",           # 報價（附加功能，可移除，見 README）
+    "reports",          # 測試報告庫：上載 PDF、搜尋（見 README_reports.txt）
 ]
 
 MIDDLEWARE = [
@@ -134,11 +135,30 @@ STORAGES = {
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # 自動計價紀錄：開關及保留日數
-FB_CALC_HISTORY_ENABLED = False
+FB_CALC_HISTORY_ENABLED = True
 FB_CALC_HISTORY_DAYS = 180
 
 # 報價（quotes app）：False = 停用（隱藏選單和按鈕，網址顯示 404），數據保留
-FB_QUOTES_ENABLED = False
+FB_QUOTES_ENABLED = True
+
+# 測試報告庫（reports app）
+# 報告 PDF 存放處：不公開，只可經要登入的下載頁面取得（Docker 內是 private_data volume）
+FB_PRIVATE_DIR = Path(os.environ.get("FB_PRIVATE_DIR", BASE_DIR / "private"))
+# Ollama（在 Windows 用 NVIDIA 顯示卡運行）：計算向量
+FB_OLLAMA_URL = os.environ.get("FB_OLLAMA_URL", "http://host.docker.internal:11434")
+FB_EMBED_MODEL = os.environ.get("FB_EMBED_MODEL", "bge-m3")
+FB_OLLAMA_TIMEOUT = int(os.environ.get("FB_OLLAMA_TIMEOUT", "120"))
+# 搜尋時最多等 Ollama 多少秒（第一次要載入模型，約幾秒）；超過就只用關鍵字搜尋
+FB_OLLAMA_QUERY_TIMEOUT = int(os.environ.get("FB_OLLAMA_QUERY_TIMEOUT", "15"))
+# OCR（文字辨識）：掃描的頁面用 Tesseract 讀出文字。0 = 不做 OCR
+FB_OCR_ENABLED = os.environ.get("FB_OCR_ENABLED", "1") == "1"
+FB_OCR_LANG = os.environ.get("FB_OCR_LANG", "eng+chi_tra")     # 英文 + 繁體中文
+FB_OCR_DPI = int(os.environ.get("FB_OCR_DPI", "200"))
+FB_OCR_PAGE_TIMEOUT = int(os.environ.get("FB_OCR_PAGE_TIMEOUT", "120"))
+# 每個 PDF 最大多少 MB
+FB_REPORT_MAX_MB = int(os.environ.get("FB_REPORT_MAX_MB", "50"))
+# worker 每隔多少秒檢查有沒有新上載的報告
+FB_REPORT_POLL_SECONDS = int(os.environ.get("FB_REPORT_POLL_SECONDS", "5"))
 
 # 關閉瀏覽器即登出：登入用的 session cookie 不設到期日，瀏覽器關閉後就會刪除
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True

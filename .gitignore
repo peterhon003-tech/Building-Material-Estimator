@@ -6,3 +6,4 @@ staticfiles/
 backups/
 wsl_portproxy.log 
 *.log
+private/

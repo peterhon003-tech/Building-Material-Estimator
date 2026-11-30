@@ -22,6 +22,10 @@ services:
     env_file: .env
     environment:
       FB_HTTPS: "1"            # 網站在 Caddy（HTTPS）後面
+      # Ollama（測試報告搜尋用）。.env 寫 FB_OLLAMA_URL= （留空）= 只用關鍵字搜尋；見 README_reports.txt
+      FB_OLLAMA_URL: ${FB_OLLAMA_URL-http://host.docker.internal:11434}
+    volumes:
+      - private_data:/app/private   # 測試報告 PDF（不公開）
     depends_on:
       db:
         condition: service_healthy
@@ -31,6 +35,29 @@ services:
     networks:
       - backend
     # 網站以普通用戶 app 執行（見 Dockerfile），再拿走所有 Linux 特權
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  worker:
+    # 背景處理上載的測試報告：抽取文字 → 切段 → 經 Ollama 計算向量
+    # 和 web 用同一個 image；不對外開放任何埠號
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    entrypoint: ["python", "manage.py", "process_reports", "--loop"]
+    environment:
+      FB_OLLAMA_URL: ${FB_OLLAMA_URL-http://host.docker.internal:11434}
+    volumes:
+      - private_data:/app/private
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started   # web 啟動時會先執行 migrate
+    networks:
+      - backend
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -59,6 +86,7 @@ services:
 
 volumes:
   pgdata:
+  private_data:     # 測試報告 PDF（備份見 backup_fireboard.sh）
   caddy_data:
   caddy_config:
 

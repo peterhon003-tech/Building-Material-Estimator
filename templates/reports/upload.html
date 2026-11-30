@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% load fb %}
+{% block title %}{% t "上載報告" %} · {% t "防火板計價系統" %}{% endblock %}
+{% block content %}
+<h1>{% t "上載報告" %}</h1>
+<p><a href="{% url 'report_search' %}">← {% t "測試報告" %}</a>
+  {% if can_manage %} · <a href="{% url 'admin:reports_report_changelist' %}">{% t "管理報告（修改資料、隱藏、刪除）" %}</a>{% endif %}</p>
+
+{% if errors %}<ul class="errorlist card">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+
+<form method="post" enctype="multipart/form-data" class="card">
+  {% csrf_token %}
+  <div class="row">
+    <label style="min-width:320px">{% t "PDF 檔案（可以一次選多個）" %}
+      <input type="file" name="files" accept="application/pdf,.pdf" multiple required>
+    </label>
+    <label>{% t "品牌" %}
+      <input type="text" name="brand" value="{{ form.brand|default:'' }}" maxlength="50" list="brand-list" placeholder="Promat">
+      <datalist id="brand-list"><option value="Promat"><option value="Durasteel"></datalist>
+    </label>
+    <label>{% t "有效期至（可留空）" %}
+      <input type="date" name="valid_until" value="{{ form.valid_until|default:'' }}">
+    </label>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <label style="flex:1">{% t "標題（只上載一個檔案時適用；留空 = 用檔案名稱）" %}
+      <input type="text" name="title" value="{{ form.title|default:'' }}" maxlength="200">
+    </label>
+    <label>{% t "報告編號（留空 = 由檔案名稱估計）" %}
+      <input type="text" name="report_no" value="{{ form.report_no|default:'' }}" maxlength="50" placeholder="R23D34-1A">
+    </label>
+  </div>
+  <p class="muted">{% t "每個檔案最大 {mb} MB，每次最多 {n} 個。" mb=max_mb n=max_files %}
+    {% t "留空的欄位，系統會由 PDF 第 1–2 頁估計（報告編號、標題、品牌、測試機構、日期）；你填了的欄位不會被改。" %}
+    {% t "掃描的頁面會自動用 OCR 讀出文字。" %}</p>
+  <button class="btn" type="submit">{% t "上載" %}</button>
+</form>
+
+<h2>{% t "最近上載" %}</h2>
+<p class="muted">{% t "標示 * 的資料是系統估計的，請核對；要修改請到「管理報告」。" %}</p>
+<table>
+  <thead><tr><th>{% t "上載時間" %}</th><th>{% t "報告編號" %}</th><th>{% t "標題" %}</th><th>{% t "品牌" %}</th><th>{% t "測試機構" %}</th><th>{% t "發出日期" %}</th><th>{% t "有效期至" %}</th><th class="num">{% t "頁數" %}</th><th>{% t "狀態" %}</th><th>{% t "上載者" %}</th></tr></thead>
+  <tbody>
+  {% for r in recent %}
+    <tr>
+      <td style="white-space:nowrap">{{ r.uploaded_at|date:"Y-m-d H:i" }}</td>
+      <td style="white-space:nowrap">{{ r.report_no|default:"—" }}{% if r.report_no and "report_no" in r.auto_fields %} *{% endif %}</td>
+      <td>{{ r.title }}{% if "title" in r.auto_fields %} *{% endif %}{% if not r.active %} <span class="tag">{% t "已隱藏" %}</span>{% endif %}
+        {% if r.original_name %}<div class="muted" style="font-size:12px">{{ r.original_name }}</div>{% endif %}</td>
+      <td>{{ r.brand|default:"—" }}{% if r.brand and "brand" in r.auto_fields %} *{% endif %}</td>
+      <td>{{ r.lab|default:"—" }}{% if r.lab and "lab" in r.auto_fields %} *{% endif %}</td>
+      <td style="white-space:nowrap">{{ r.issue_date|date:"Y-m-d"|default:"—" }}{% if r.issue_date and "issue_date" in r.auto_fields %} *{% endif %}</td>
+      <td style="white-space:nowrap">{{ r.valid_until|date:"Y-m-d"|default:"—" }}{% if r.valid_until and "valid_until" in r.auto_fields %} *{% endif %}</td>
+      <td class="num">{% if r.pages %}{{ r.text_pages }}/{{ r.pages }}{% if r.ocr_pages %}<div class="muted" style="font-size:12px">OCR {{ r.ocr_pages }}</div>{% endif %}{% else %}—{% endif %}</td>
+      <td><span class="tag {% if r.status == 'failed' %}pending{% endif %}">{{ r.get_status_display }}</span>
+        {% if r.error %}<div class="muted" style="font-size:12px">{{ r.error|linebreaksbr }}</div>{% endif %}</td>
+      <td>{{ r.uploaded_by.username|default:"—" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="10" class="muted">{% t "未有報告" %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if busy %}
+<p class="muted">{% t "有報告正在處理，本頁每 10 秒自動更新。" %}</p>
+<script>setTimeout(function () { if (!document.querySelector("input[type=file]").files.length) location.href = location.pathname; }, 10000);</script>
+{% endif %}
+{% endblock %}

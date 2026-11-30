@@ -1,0 +1,102 @@
+測試報告庫（第一階段：上載 PDF + 搜尋）
+==========================================
+
+一、這版加了甚麼
+----------------
+1. 「測試報告」頁（上方選單）：
+   - 搜尋：可以用關鍵字（報告編號、型號、數字），也可以用自己的說法發問，中英文都可以。
+     結果註明「哪份報告、第幾頁」，按「開啟 PDF（第 N 頁）」直接跳到該頁核對原文。
+   - 篩選：品牌、指定報告、是否包括已過期報告。
+   - 沒有輸入搜尋字眼時，顯示所有報告的列表。
+2. 「上載報告」頁（只限報告管理員）：可以一次上載多個 PDF；
+   同一個檔案（內容相同）不會重複加入。上載後在背景處理，頁面會自動更新狀態。
+   - 自動填資料：留空的欄位，系統會由 PDF 第 1–2 頁估計：報告編號、標題、品牌、
+     測試機構、發出日期、有效期（報告寫的覆核日期，例如 Date of Review）。
+     你上載時填了的欄位不會被改；在系統管理改過的欄位，之後重新處理也不會被改回。
+     估計出來的資料在「最近上載」標示 *，請核對（尤其掃描件，OCR 可能把 0 讀成 O）。
+     找不到的欄位留空，不會亂填。圖則類的 PDF（例如只有一頁圖則）通常估計不到編號，要自己填。
+   - OCR：掃描的頁面（抓不到文字）自動用 Tesseract 讀出英文及繁體中文，每頁約 1–3 秒。
+     搜尋結果標示「OCR 文字」，提醒可能有錯字，請以 PDF 原文為準。
+3. 背景處理（新的 worker 容器）：抽取文字（掃描頁用 OCR）→ 估計報告資料 → 切段 → 經 Ollama（bge-m3）計算向量。
+   - 文字一存入就可以用關鍵字搜尋；向量計算好之後，「意思搜尋」才會用得到這份報告。
+   - 連接不到 Ollama：報告仍然可以用關鍵字搜尋，worker 會稍後自動補上向量。
+   - 搜尋時連接不到 Ollama：自動只用關鍵字搜尋，頁面顯示提示。
+4. 計價頁：系統的「測試報告編號」包含某份已上載報告的編號時，旁邊顯示「查看報告」連結。
+   例如報告編號填 R23D34-1A，系統的測試報告編號是「R23D34-1A System 2」→ 顯示連結。
+5. 系統管理 → 測試報告：修改標題／編號／品牌／有效期、隱藏或顯示、重新處理、刪除。
+6. 權限：
+   - 「估價員」群組自動有「搜尋及開啟報告」的權限。
+   - 新群組「報告管理員」：上載、修改、刪除報告。把負責的同事加入這個群組即可
+     （系統管理 → 用戶 → 選擇用戶 → 群組）。要進入「系統管理」頁修改報告，該用戶還要勾選「職員狀態」。
+7. 安全：
+   - PDF 存放在不公開的 Docker volume（private_data），沒有直接網址；
+     一定要登入及有權限才可以開啟，隱藏了的報告只有報告管理員可以開啟。
+   - 只接受真正的 PDF（檢查檔案開頭），每個最大 50 MB。
+   - PDF 內的文字顯示前會先轉義，不會變成網頁程式碼。
+8. 使用紀錄：搜尋（有輸入字眼時）、開啟報告、上載，都會記錄在「系統管理 → 使用紀錄」。
+9. 備份：backup_fireboard.sh 每次執行時，把新的 PDF 複製到 C:\fireboard_backup\reports；
+   cloud_backup_fireboard.sh 把它們加密上載到 Google Drive（reports 資料夾）。
+   資料庫的備份已包括報告資料和文字段，PDF 檔案本身則在 reports 資料夾。
+
+第一階段沒有 AI 生成答案（第二階段才做），只會列出相關的原文段落。
+
+二、先在測試版（C:\fireboard，Docker Desktop）試用
+--------------------------------------------------
+1. 把 zip 解壓到 C:\（會覆蓋 C:\fireboard 內同名的檔案）。用 git status 看看改了哪些檔案。
+2. 確認 Ollama 在 Windows 運行中，而且有 bge-m3：
+       ollama list
+3. 重新建立及啟動（要 --build：會安裝 pypdf 和 OCR 軟件，image 大約多 100 MB，第一次要幾分鐘）：
+       cd C:\fireboard
+       docker compose up -d --build
+4. 檢查：
+       docker compose ps                      （應該見到 db、web、worker、caddy 都是 running）
+       docker compose logs worker --tail 20   （應該見到「報告處理程序已啟動」）
+       docker compose exec web python manage.py check_ollama
+5. 執行測試：
+       docker compose exec web python manage.py test estimator history quotes reports
+6. 用瀏覽器登入 → 上方「測試報告」→「上載報告」，上載一兩份 PDF，等狀態變成「完成」，再試搜尋。
+   （用 admin 帳戶就可以；其他帳戶要加入「報告管理員」群組才可以上載。）
+
+大量匯入舊報告（例如 C:\reports 內所有 PDF）：
+       docker compose cp C:\reports\. web:/tmp/pdfs
+       docker compose exec web python manage.py import_reports /tmp/pdfs --brand Promat
+       docker compose exec web rm -rf /tmp/pdfs
+   匯入後 worker 會逐份處理。可以在「上載報告」頁看到進度。
+
+三、可以調整的設定（寫在 .env，改完執行 docker compose up -d）
+--------------------------------------------------------------
+   FB_OLLAMA_URL=           留空 = 不用 Ollama，只用關鍵字搜尋
+                            （不寫這一行 = 測試版預設 http://host.docker.internal:11434）
+   FB_EMBED_MODEL=bge-m3    向量模型（換模型要先確認向量長度是 1024，然後在系統管理「重新處理」所有報告）
+   FB_REPORT_MAX_MB=50      每個 PDF 最大多少 MB
+   FB_REPORT_POLL_SECONDS=5 worker 每隔多少秒檢查新上載的報告
+   FB_OLLAMA_QUERY_TIMEOUT=15  搜尋時最多等 Ollama 多少秒，超過就只用關鍵字搜尋
+   FB_OCR_ENABLED=1         0 = 不做 OCR（掃描頁面就搜尋不到）
+   FB_OCR_LANG=eng+chi_tra  OCR 語言（英文 + 繁體中文）
+   FB_OCR_DPI=200           掃描頁面轉成圖片的解像度；字太細讀不到可以試 300（會較慢）
+
+四、之後放到正式版（WSL，/opt/fireboard）
+------------------------------------------
+正式版暫時未連接 Windows 的 Ollama（之後另外設定，即之前說的方案 A）。在那之前可以先用
+「只用關鍵字搜尋」：
+1. 先在 /opt/fireboard/.env 加一行（留空）：
+       FB_OLLAMA_URL=
+2. 照平時的步驟部署（備份 → rsync → 去掉 CRLF → docker compose up -d --build）。
+   注意：這次 docker-compose.yml 有改動（加了 worker 和 private_data），一定要複製過去；
+   rsync 前先比較一下：
+       diff /mnt/c/fireboard/docker-compose.yml /opt/fireboard/docker-compose.yml
+   backup_fireboard.sh 和 cloud_backup_fireboard.sh 也有改動，複製後同樣要去掉 CRLF：
+       sudo sed -i 's/\r$//' /opt/fireboard/*.sh
+3. 檢查 docker compose ps 有 worker，再上載一份 PDF 試搜尋。
+4. 之後設定好 Ollama 連線，把 FB_OLLAMA_URL 改成 Windows 的網址，docker compose up -d，
+   worker 會自動為已上載的報告補上向量，意思搜尋就會開始生效。
+
+五、限制
+--------
+- 掃描件用 OCR 讀出的文字可能有錯字（例如 0 和 O、1 和 l），圖則頁（細字、旋轉的字）錯得較多，
+  所以這些頁面有時會搜尋不到。上載頁會顯示「有文字的頁數／總頁數」和 OCR 頁數。
+- 自動填資料是按常見報告格式寫的規則（例如 SIRIM、RED 的報告）。新的測試機構格式估計不到時，
+  把一兩份樣本給我，在 reports/details.py 加規則即可。
+- 搜尋結果只是原文段落，請按「開啟 PDF」核對；報告是否適用仍要自己判斷。
+- 停用：在 config/settings.py 的 INSTALLED_APPS 刪除 "reports"，及在 config/urls.py 刪除
+  path("reports/", ...) 一行；資料庫的資料會保留。

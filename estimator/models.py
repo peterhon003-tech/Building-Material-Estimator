@@ -436,12 +436,15 @@ class ActivityLog(models.Model):
     CALC, EXPORT, VIEW_PRICE, PRICE, IMPORT, MATERIAL, QUOTE = (
         "calc", "export", "view_price", "price", "import", "material", "quote")
     ADMIN_ADD, ADMIN_CHANGE, ADMIN_DELETE, OTHER = "admin_add", "admin_change", "admin_delete", "other"
+    REPORT_SEARCH, REPORT_VIEW, REPORT_UPLOAD = "report_search", "report_view", "report_upload"
     ACTION_CHOICES = [
         (LOGIN, tl("登入")), (LOGOUT, tl("登出")), (LOGIN_FAILED, tl("登入失敗")),
         (CALC, tl("計算")), (EXPORT, tl("匯出／下載")), (VIEW_PRICE, tl("查看價錢")),
         (PRICE, tl("更新價錢")), (IMPORT, tl("Excel 匯入")), (MATERIAL, tl("新增材料")),
         (QUOTE, tl("報價")), (ADMIN_ADD, tl("系統管理：新增")), (ADMIN_CHANGE, tl("系統管理：修改")),
-        (ADMIN_DELETE, tl("系統管理：刪除")), (OTHER, tl("其他操作")),
+        (ADMIN_DELETE, tl("系統管理：刪除")),
+        (REPORT_SEARCH, tl("搜尋測試報告")), (REPORT_VIEW, tl("開啟測試報告")), (REPORT_UPLOAD, tl("上載測試報告")),
+        (OTHER, tl("其他操作")),
     ]
 
     created_at = models.DateTimeField(tl("時間"), db_index=True)

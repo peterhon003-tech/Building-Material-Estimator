@@ -13,3 +13,4 @@ backups/
 *.run
 *.sha256
 fireboard_release/
+private/

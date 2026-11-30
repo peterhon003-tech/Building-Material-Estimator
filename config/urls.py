@@ -16,6 +16,7 @@ urlpatterns = [
     path("accounts/", include("django.contrib.auth.urls")),
     path("history/", include("history.urls")),     # 自動計價紀錄（可移除）
     path("quotes/", include("quotes.urls")),       # 報價（可移除）
+    path("reports/", include("reports.urls")),     # 測試報告庫（可移除）
     path("", include("estimator.urls")),
 ]
 

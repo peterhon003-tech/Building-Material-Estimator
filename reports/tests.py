@@ -1,0 +1,841 @@
+import glob
+import hashlib
+import io
+import json
+import shutil
+import tempfile
+import urllib.error
+from datetime import date, timedelta
+from unittest import mock, skipUnless
+
+from django.conf import settings
+from django.contrib.auth.models import Group, Permission, User
+from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from estimator.models import ActivityLog
+
+from .embeddings import EmbeddingError, embed, embed_query
+from .links import reports_for
+from .models import EMBED_DIM, Report, ReportChunk
+from .processing import (ReportFileError, chunk_text, claim_next_report, extract_pages,
+                         process_report, reset_stuck_reports)
+from .search import highlight, query_terms, search
+from .uploads import guess_report_no, save_report_file
+
+ON_POSTGRES = connection.vendor == "postgresql"
+PW = "pw-12345-x"
+
+
+def unit_vector(*hot):
+    """長度 EMBED_DIM 的測試向量：指定位置有數值，其餘為 0。"""
+    v = [0.0] * EMBED_DIM
+    for i, value in hot:
+        v[i] = value
+    return v
+
+
+def word_vector(text):
+    """模擬向量模型：每個英文字放入一個固定位置（同樣的字 → 同樣的方向）。"""
+    v = [0.0] * EMBED_DIM
+    v[EMBED_DIM - 1] = 0.01               # 避免全部是 0
+    for word in text.lower().split():
+        v[int(hashlib.md5(word.encode()).hexdigest(), 16) % (EMBED_DIM - 1)] += 1.0
+    return v
+
+
+def fake_embed(texts, batch_size=16):
+    return [word_vector(t) for t in texts]
+
+
+def make_pdf(pages):
+    """建立一個簡單的 PDF（每頁一段英文字；空字串 = 沒有文字的頁面）。"""
+    objects = []
+
+    def add(body):
+        objects.append(body)
+        return len(objects)
+
+    font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    pages_id = len(objects) + 1 + 2 * len(pages)
+    page_ids = []
+    for text in pages:
+        lines = [text[i:i + 80] for i in range(0, len(text), 80)] if text else []
+        ops = ["BT", "/F1 10 Tf", "40 800 Td", "12 TL"]
+        for line in lines:
+            esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            ops.append(f"({esc}) Tj T*")
+        ops.append("ET")
+        stream = "\n".join(ops).encode("latin-1")
+        content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+        page_ids.append(add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 595 842] "
+                            b"/Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>"
+                            % (pages_id, font, content)))
+    kids = b" ".join(b"%d 0 R" % p for p in page_ids)
+    assert add(b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, len(page_ids))) == pages_id
+    catalog = add(b"<< /Type /Catalog /Pages %d 0 R >>" % pages_id)
+
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
+    for off in offsets:
+        out.write(b"%010d 00000 n \n" % off)
+    out.write(b"trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+              % (len(objects) + 1, catalog, xref))
+    return out.getvalue()
+
+
+SAMPLE_PAGES = [
+    "Fire resistance test report R23D34-1A. Ceiling membrane system tested for 2 hours.",
+    "",
+    "Board thickness 20 mm. RHS span up to 4000 mm. Stud spacing 610 mm centres.",
+]
+
+
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def fake_ollama(vectors):
+    """模擬 Ollama：/api/embed 依次回傳 vectors，/api/version 回傳版本。"""
+    remaining = list(vectors)
+
+    def urlopen(req, timeout=None):
+        if req.full_url.endswith("/api/version"):
+            return FakeResponse(json.dumps({"version": "9.9.9"}).encode())
+        batch = json.loads(req.data)["input"]
+        out, remaining[:] = remaining[:len(batch)], remaining[len(batch):]
+        return FakeResponse(json.dumps({"embeddings": out}).encode())
+    return urlopen
+
+
+class TempPrivateDirMixin:
+    """每個測試用臨時資料夾存放 PDF。"""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        override = override_settings(FB_PRIVATE_DIR=self.tmp)
+        override.enable()
+        self.addCleanup(override.disable)
+
+
+@override_settings(FB_OLLAMA_URL="http://ollama.test:11434", FB_EMBED_MODEL="bge-m3")
+class EmbeddingClientTests(TestCase):
+    """不用真的 Ollama：模擬它的回覆。"""
+
+    def test_embed_sends_model_and_returns_vectors(self):
+        sent = []
+        base = fake_ollama([unit_vector((0, 1.0)), unit_vector((1, 1.0))])
+
+        def spy(req, timeout=None):
+            sent.append((req.full_url, json.loads(req.data)))
+            return base(req, timeout)
+
+        with mock.patch("urllib.request.urlopen", spy):
+            vectors = embed(["a", "b"])
+        self.assertEqual(len(vectors), 2)
+        self.assertEqual(len(vectors[0]), EMBED_DIM)
+        self.assertEqual(sent[0][0], "http://ollama.test:11434/api/embed")
+        self.assertEqual(sent[0][1], {"model": "bge-m3", "input": ["a", "b"]})
+
+    def test_embed_in_batches(self):
+        calls = []
+        base = fake_ollama([unit_vector((0, 1.0))] * 5)
+
+        def spy(req, timeout=None):
+            calls.append(len(json.loads(req.data)["input"]))
+            return base(req, timeout)
+
+        with mock.patch("urllib.request.urlopen", spy):
+            self.assertEqual(len(embed(["x"] * 5, batch_size=2)), 5)
+        self.assertEqual(calls, [2, 2, 1])
+
+    def test_wrong_dimension_is_rejected(self):
+        with mock.patch("urllib.request.urlopen", fake_ollama([[0.1, 0.2, 0.3]])):
+            with self.assertRaisesMessage(EmbeddingError, "向量長度是 3"):
+                embed_query("問題")
+
+    def test_connection_error_is_explained(self):
+        def refuse(req, timeout=None):
+            raise urllib.error.URLError("Connection refused")
+
+        with mock.patch("urllib.request.urlopen", refuse):
+            with self.assertRaisesMessage(EmbeddingError, "連接不到 Ollama（http://ollama.test:11434/api/embed）"):
+                embed(["a"])
+
+    def test_check_ollama_command(self):
+        vectors = [unit_vector((0, 1.0)), unit_vector((0, 0.8), (1, 0.6)), unit_vector((1, 1.0))]
+        out = io.StringIO()
+        with mock.patch("urllib.request.urlopen", fake_ollama(vectors)):
+            call_command("check_ollama", stdout=out)
+        text = out.getvalue()
+        self.assertIn("9.9.9", text)
+        self.assertIn(f"每個長度 {EMBED_DIM}", text)
+        self.assertIn("0.800", text)
+
+    def test_check_ollama_command_fails_clearly(self):
+        def refuse(req, timeout=None):
+            raise urllib.error.URLError("Connection refused")
+
+        with mock.patch("urllib.request.urlopen", refuse):
+            with self.assertRaisesMessage(CommandError, "連接不到 Ollama"):
+                call_command("check_ollama", stdout=io.StringIO())
+
+
+class PrivateFileTests(TempPrivateDirMixin, TestCase):
+    def test_report_file_has_no_public_url(self):
+        report = Report(title="TR", sha256="a" * 64)
+        report.file.save("tr.pdf", ContentFile(b"%PDF-1.4"), save=True)
+        self.assertTrue(report.file.path.startswith(self.tmp))
+        with self.assertRaises(ValueError):
+            report.file.url
+
+    def test_deleting_report_deletes_file(self):
+        report = Report(title="TR", sha256="b" * 64)
+        report.file.save("tr.pdf", ContentFile(b"%PDF-1.4"), save=True)
+        path = report.file.path
+        with self.captureOnCommitCallbacks(execute=True):
+            report.delete()
+        import os
+        self.assertFalse(os.path.exists(path))
+
+
+class TextProcessingTests(TestCase):
+    def test_short_text_is_one_chunk(self):
+        self.assertEqual(chunk_text("abc"), ["abc"])
+        self.assertEqual(chunk_text("   "), [])
+
+    def test_long_text_is_split_with_overlap(self):
+        lines = [f"line {i:03d} " + "x" * 50 for i in range(40)]
+        chunks = chunk_text("\n".join(lines), size=300, overlap=60)
+        self.assertGreater(len(chunks), 5)
+        self.assertTrue(all(len(c) <= 300 for c in chunks))
+        # 相鄰兩段有重疊
+        self.assertTrue(chunks[0][-30:] in chunks[1])
+        # 每一行都出現在某一段
+        for line in lines:
+            self.assertTrue(any(line in c for c in chunks), line)
+
+    def test_very_long_line_is_cut(self):
+        chunks = chunk_text("y" * 2000, size=500, overlap=100)
+        self.assertTrue(all(len(c) <= 500 for c in chunks))
+        self.assertGreaterEqual(sum(len(c) for c in chunks), 2000)
+
+    def test_extract_pages(self):
+        pages = extract_pages(io.BytesIO(make_pdf(SAMPLE_PAGES)))
+        self.assertEqual([p for p, _ in pages], [1, 2, 3])
+        self.assertIn("R23D34-1A", pages[0][1])
+        self.assertEqual(pages[1][1], "")
+        self.assertIn("4000 mm", pages[2][1])
+
+    def test_broken_pdf(self):
+        with self.assertRaises(ReportFileError):
+            extract_pages(io.BytesIO(b"%PDF-1.4 this is not really a pdf"))
+
+    def test_query_terms(self):
+        self.assertEqual(query_terms("R23D34-1A 2 hours"), ["R23D34-1A", "2", "hours"])
+        self.assertEqual(query_terms("天花防火"), ["天花", "花防", "防火"])
+        self.assertEqual(query_terms("what is the span"), ["span"])
+
+    def test_highlight_escapes_html(self):
+        html = highlight("<script>alert(1)</script> span 4000", ["span", "script"])
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;<mark>script</mark>&gt;", html)
+        self.assertIn("<mark>span</mark>", html)
+
+    def test_guess_report_no(self):
+        self.assertEqual(guess_report_no("R23D34-1A Ceiling Membrane.pdf"), "R23D34-1A")
+        self.assertEqual(guess_report_no("Promat report.pdf"), "")
+
+
+class ReportTestData(TempPrivateDirMixin):
+    def make_report(self, pages=SAMPLE_PAGES, **kwargs):
+        res = save_report_file(io.BytesIO(make_pdf(pages)), kwargs.pop("filename", "R23D34-1A test.pdf"),
+                               **kwargs)
+        self.assertTrue(res.created, res.error)
+        return res.report
+
+
+class ProcessingTests(ReportTestData, TestCase):
+    def test_upload_helper_rejects_non_pdf_and_duplicates(self):
+        self.assertIn("PDF", save_report_file(io.BytesIO(b"hello"), "a.pdf").error)
+        report = self.make_report()
+        self.assertEqual(report.status, Report.PENDING)
+        self.assertEqual(report.report_no, "R23D34-1A")
+        again = save_report_file(io.BytesIO(make_pdf(SAMPLE_PAGES)), "copy.pdf")
+        self.assertFalse(again.created)
+        self.assertEqual(again.report, report)
+
+    @override_settings(FB_REPORT_MAX_MB=0)
+    def test_upload_helper_rejects_large_file(self):
+        self.assertIn("MB", save_report_file(io.BytesIO(make_pdf(SAMPLE_PAGES)), "a.pdf").error)
+
+    @override_settings(FB_EMBED_MODEL="bge-m3")
+    def test_process_report(self):
+        report = self.make_report()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed) as spy:
+            process_report(claim_next_report())
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.READY)
+        self.assertEqual((report.pages, report.text_pages), (3, 2))
+        self.assertIn("1 頁沒有文字", report.error)
+        self.assertEqual(report.embed_model, "bge-m3")
+        self.assertEqual(sorted(report.chunks.values_list("page_no", flat=True)), [1, 3])
+        # 每段送去計算向量時，前面加上報告標題
+        sent = list(spy.call_args[0][0])
+        self.assertTrue(all(s.startswith(report.title) for s in sent))
+
+    def test_ollama_down_keeps_keyword_search_and_fills_vectors_later(self):
+        report = self.make_report()
+        with mock.patch("reports.processing.embed", side_effect=EmbeddingError("連接不到 Ollama")):
+            with self.assertRaises(EmbeddingError):
+                process_report(claim_next_report())
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.READY)
+        self.assertIn("只可以用關鍵字搜尋", report.error)
+        self.assertEqual(report.embed_model, "")
+        self.assertTrue(report.chunks.exists())
+        self.assertFalse(report.chunks.filter(embedding__isnull=False).exists())
+        self.assertTrue(search("RHS span", use_vector=False).hits)      # 關鍵字搜尋已可用
+
+        # Ollama 回復後，worker 補上向量
+        out = io.StringIO()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            call_command("process_reports", stdout=out)
+        self.assertIn("已補上 2 段的向量", out.getvalue())
+        report.refresh_from_db()
+        self.assertNotIn("只可以用關鍵字搜尋", report.error)
+        self.assertIn("1 頁沒有文字", report.error)
+        self.assertEqual(report.embed_model, settings.FB_EMBED_MODEL)
+        self.assertFalse(report.chunks.filter(embedding__isnull=True).exists())
+
+    @override_settings(FB_OLLAMA_URL="")
+    def test_keyword_only_mode(self):
+        report = self.make_report()
+        with mock.patch("reports.processing.embed") as spy:
+            call_command("process_reports", stdout=io.StringIO())
+            result = search("RHS span")
+        spy.assert_not_called()
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.READY)
+        self.assertTrue(result.hits)
+        self.assertEqual(result.warning, "")
+        with self.assertRaisesMessage(EmbeddingError, "未設定 Ollama"):
+            embed_query("x")
+
+    def test_pdf_without_text_fails(self):
+        report = self.make_report(pages=["", ""], filename="scan.pdf")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.FAILED)
+        self.assertIn("OCR", report.error)
+
+    def test_command_processes_waiting_reports(self):
+        self.make_report()
+        self.make_report(pages=["Another report about partitions and walls."], filename="other.pdf")
+        out = io.StringIO()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            call_command("process_reports", stdout=out)
+        self.assertIn("已處理 2 份報告", out.getvalue())
+        self.assertEqual(Report.objects.filter(status=Report.READY).count(), 2)
+
+    def test_loop_backs_off_when_ollama_down(self):
+        report = self.make_report()
+        Report.objects.filter(pk=report.pk).update(status=Report.PROCESSING)   # 上次未處理完
+        sleeps = []
+
+        class Stop(Exception):
+            pass
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) >= 2:
+                raise Stop
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("reports.processing.embed", side_effect=EmbeddingError("down")), \
+                mock.patch("reports.management.commands.process_reports.time.sleep", fake_sleep), \
+                mock.patch("reports.management.commands.process_reports.close_old_connections"):
+            with self.assertRaises(Stop):
+                call_command("process_reports", "--loop", "--interval", "5", stdout=out, stderr=err)
+        self.assertIn("改回等候處理", out.getvalue())
+        self.assertIn("Ollama 暫時未能使用", err.getvalue())
+        self.assertEqual(sleeps[0], 30)          # 第一次等 30 秒，之後逐次加長
+        self.assertEqual(sleeps[1], 60)
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.READY)
+
+    def test_reset_stuck_reports(self):
+        report = self.make_report()
+        Report.objects.filter(pk=report.pk).update(status=Report.PROCESSING)
+        self.assertEqual(reset_stuck_reports(), 1)
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.PENDING)
+
+    def test_import_command(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        with open(f"{folder}/R23J17-1A.pdf", "wb") as fh:
+            fh.write(make_pdf(SAMPLE_PAGES[:1]))
+        with open(f"{folder}/notes.txt", "w") as fh:
+            fh.write("not a pdf")
+        out = io.StringIO()
+        call_command("import_reports", folder, "--brand", "Promat", "--valid-until", "2030-01-01", stdout=out)
+        call_command("import_reports", folder, stdout=out)
+        self.assertIn("加入 1，略過 0", out.getvalue())
+        self.assertIn("加入 0，略過 1", out.getvalue())
+        report = Report.objects.get()
+        self.assertEqual((report.report_no, report.brand, report.valid_until),
+                         ("R23J17-1A", "Promat", date(2030, 1, 1)))
+
+
+class SearchTests(ReportTestData, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report(brand="Promat")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+
+    def test_keyword_search(self):
+        result = search("RHS span", use_vector=False)
+        self.assertTrue(result.hits)
+        self.assertEqual(result.hits[0].page_no, 3)
+        self.assertIn("<mark>span</mark>", result.hits[0].snippet)
+
+    def test_filters(self):
+        self.assertTrue(search("span", brand="promat", use_vector=False).hits)
+        self.assertFalse(search("span", brand="Durasteel", use_vector=False).hits)
+        Report.objects.filter(pk=self.report.pk).update(valid_until=date.today() - timedelta(days=1))
+        self.assertFalse(search("span", use_vector=False).hits)
+        self.assertTrue(search("span", include_expired=True, use_vector=False).hits)
+        Report.objects.filter(pk=self.report.pk).update(active=False, valid_until=None)
+        self.assertFalse(search("span", use_vector=False).hits)
+
+    @skipUnless(ON_POSTGRES, "向量搜尋需要 PostgreSQL + pgvector")
+    def test_vector_search_finds_meaning_without_keywords(self):
+        # 「centres」不在問題內：關鍵字找不到；模擬的向量令第 3 頁最接近
+        with mock.patch("reports.search.embed_query", side_effect=lambda q: word_vector("stud spacing 610 mm centres")):
+            result = search("間距")
+        self.assertTrue(result.used_vector)
+        self.assertEqual(result.hits[0].page_no, 3)
+        self.assertIsNotNone(result.hits[0].vector_rank)
+
+    @skipUnless(ON_POSTGRES, "向量搜尋需要 PostgreSQL + pgvector")
+    def test_falls_back_to_keywords_when_ollama_down(self):
+        with mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down")):
+            result = search("RHS span")
+        self.assertFalse(result.used_vector)
+        self.assertIn("Ollama", result.warning)
+        self.assertEqual(result.hits[0].page_no, 3)
+
+    def test_reports_for_calculator_link(self):
+        self.assertEqual(reports_for("R23D34-1A System 2"), [self.report])
+        self.assertEqual(reports_for("R22C10-1A Issue 1"), [])
+        self.assertEqual(reports_for(""), [])
+
+
+@override_settings(FB_DEFAULT_LANGUAGE="zh-hant")   # 這組測試檢查中文文字
+class ReportViewTests(ReportTestData, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_data", verbosity=0)
+        cls.estimator = User.objects.create_user("rep_est", password=PW)
+        cls.estimator.groups.add(Group.objects.get(name="估價員"))
+        cls.manager = User.objects.create_user("rep_mgr", password=PW)
+        cls.manager.groups.add(Group.objects.get(name="報告管理員"))
+        cls.plain = User.objects.create_user("rep_plain", password=PW)
+
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report(brand="Promat")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+
+    def test_groups_have_report_permissions(self):
+        self.assertTrue(self.estimator.has_perm("reports.view_report"))
+        self.assertFalse(self.estimator.has_perm("reports.add_report"))
+        self.assertTrue(self.manager.has_perm("reports.add_report"))
+        self.assertFalse(self.plain.has_perm("reports.view_report"))
+
+    def test_search_page_requires_login_and_permission(self):
+        url = reverse("report_search")
+        self.assertEqual(self.client.get(url).status_code, 302)          # 未登入 → 登入頁
+        self.client.login(username="rep_plain", password=PW)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.get(reverse("report_pdf", args=[self.report.pk])).status_code, 403)
+
+    def test_search_page_and_logging(self):
+        self.client.login(username="rep_est", password=PW)
+        response = self.client.get(reverse("report_search"))
+        self.assertContains(response, "報告列表")
+        self.assertContains(response, "R23D34-1A")
+        self.assertNotContains(response, "上載報告")                     # 估價員不可以上載
+        self.assertFalse(ActivityLog.objects.filter(action="report_search").exists())
+
+        with mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down")):
+            response = self.client.get(reverse("report_search"), {"q": "RHS span"})
+        self.assertContains(response, "第 3 頁")
+        self.assertContains(response, f"/reports/{self.report.pk}/pdf/?page=3#page=3")
+        log = ActivityLog.objects.get(action="report_search")
+        self.assertIn("RHS", log.detail)
+
+    def test_search_result_does_not_render_pdf_html(self):
+        ReportChunk.objects.filter(report=self.report, page_no=1).update(text="<img src=x onerror=alert(1)> span")
+        self.client.login(username="rep_est", password=PW)
+        with mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down")):
+            response = self.client.get(reverse("report_search"), {"q": "span"})
+        self.assertNotContains(response, "<img src=x")
+        self.assertContains(response, "&lt;img src=x")
+
+    def test_open_pdf(self):
+        self.client.login(username="rep_est", password=PW)
+        response = self.client.get(reverse("report_pdf", args=[self.report.pk]) + "?page=3")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn("inline", response["Content-Disposition"])
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF-"))
+        self.assertTrue(ActivityLog.objects.filter(action="report_view", detail__contains="pk=").exists())
+
+    def test_hidden_report_only_for_managers(self):
+        Report.objects.filter(pk=self.report.pk).update(active=False)
+        url = reverse("report_pdf", args=[self.report.pk])
+        self.client.login(username="rep_est", password=PW)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.login(username="rep_mgr", password=PW)
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_upload_permissions(self):
+        url = reverse("report_upload")
+        self.client.login(username="rep_est", password=PW)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_upload(self):
+        self.client.login(username="rep_mgr", password=PW)
+        pdf = SimpleUploadedFile("R23J17-1A partition.pdf", make_pdf(["Partition wall report."]),
+                                 content_type="application/pdf")
+        response = self.client.post(reverse("report_upload"), {
+            "files": [pdf], "brand": "Promat", "valid_until": "2030-06-30", "title": "Partition report",
+        }, follow=True)
+        self.assertContains(response, "已上載 1 個檔案")
+        report = Report.objects.get(report_no="R23J17-1A")
+        self.assertEqual((report.title, report.brand, report.status, report.uploaded_by),
+                         ("Partition report", "Promat", Report.PENDING, self.manager))
+        self.assertTrue(report.file.path.startswith(self.tmp))
+        self.assertTrue(ActivityLog.objects.filter(action="report_upload").exists())
+
+    def test_upload_rejects_non_pdf_and_duplicate(self):
+        self.client.login(username="rep_mgr", password=PW)
+        response = self.client.post(reverse("report_upload"), {
+            "files": [SimpleUploadedFile("evil.pdf", b"<html>not pdf</html>"),
+                      SimpleUploadedFile("again.pdf", make_pdf(SAMPLE_PAGES))],
+        })
+        self.assertContains(response, "evil.pdf：不是 PDF 檔案。")
+        self.assertContains(response, "同一個檔案已經上載過")
+        self.assertEqual(Report.objects.count(), 1)
+
+    def test_nav_link(self):
+        self.client.login(username="rep_est", password=PW)
+        self.assertContains(self.client.get(reverse("report_search")), 'href="/reports/"')
+        self.client.login(username="rep_plain", password=PW)
+        self.assertNotContains(self.client.get(reverse("calculator")), 'href="/reports/"')
+
+    def test_calculator_view_report_link(self):
+        from estimator.models import FireSystem
+        FireSystem.objects.filter(brand="PROMAT", system_type=3, fire_rating_hours=2).update(
+            report_no="R23D34-1A System 2")
+        params = {"brand": "PROMAT", "system_type": "3", "hours": "2"}
+        link = f'href="/reports/{self.report.pk}/pdf/"'
+        self.client.login(username="rep_est", password=PW)
+        response = self.client.get(reverse("calculator"), params)
+        self.assertContains(response, "查看報告")
+        self.assertContains(response, link)
+        self.client.login(username="rep_plain", password=PW)
+        self.assertNotContains(self.client.get(reverse("calculator"), params), link)
+
+
+# ---------- 由 PDF 內容估計資料、OCR ----------
+
+SIRIM_STYLE = """SOME TEST LAB SIRIM QAS International Sdn.Bhd.
+ASSESSMENT REPORT
+REPORT NO.: 2023FE0315 PAGE : 1 OF 27
+Title : An assessment of fire resistance performance of self-supporting ceiling
+membrane assemblies of PROMATECT-H boards.
+Applicant : PROMAT INTERNATIONAL (ASIA PACIFIC) LIMITED,
+Date of issue : 28 JUNE 2023
+Date of next
+review
+: 28 JUNE 2028"""
+
+RED_STYLE_OCR = """RS | | S RESEARCH ENGINEERING DEVELOPMENT FACADE CONSULTANTS LIMITED -
+Fire and Facade Testing Laboratory
+Page 1 of 13
+ASSESSMENT REPORT
+7 Fire Resistance Performance of Partition Wall Systems
+Report No.: R22F02-1A
+Issue Date: 15 June, 2022
+Date of Review: 14 June, 2027
+Report Sponsor
+Promat International (Asia Pacific) Ltd."""
+
+DRAWING_OCR = """Drawing / Project\\Title : Date : Scale : Revision : TEST DRAWING
+4 HOURS E&M SERVICES ENCLOSURE PROMATECT H
+Test Standard : Test Report / Assessment No.: |Promat|"""
+
+
+class DetailsTests(TestCase):
+    def test_sirim_style_text(self):
+        from .details import extract_details
+        found = extract_details([(1, SIRIM_STYLE)], meta_title="2023FE0315.pdf", filename="x.pdf")
+        self.assertEqual(found["report_no"], "2023FE0315")
+        self.assertTrue(found["title"].startswith("An assessment of fire resistance performance"))
+        self.assertTrue(found["title"].endswith("PROMATECT-H boards"))
+        self.assertEqual(found["brand"], "Promat")
+        self.assertEqual(found["lab"], "SIRIM QAS International")
+        self.assertEqual(found["issue_date"], date(2023, 6, 28))
+        self.assertEqual(found["valid_until"], date(2028, 6, 28))
+
+    def test_red_style_ocr_text(self):
+        from .details import extract_details
+        found = extract_details([(1, RED_STYLE_OCR)])
+        self.assertEqual(found["report_no"], "R22F02-1A")
+        self.assertEqual(found["title"], "Fire Resistance Performance of Partition Wall Systems")
+        self.assertEqual(found["lab"], "RED Façade Consultants")
+        self.assertEqual(found["issue_date"], date(2022, 6, 15))
+        self.assertEqual(found["valid_until"], date(2027, 6, 14))
+
+    def test_common_ocr_mistakes(self):
+        from .details import extract_details
+        found = extract_details([(1, "lssue Date; 15 J une , 2022\nDate of Review. 14 June, 2027")])
+        self.assertEqual(found["issue_date"], date(2022, 6, 15))
+        self.assertEqual(found["valid_until"], date(2027, 6, 14))
+
+    def test_drawing_page_gives_no_wrong_title_or_number(self):
+        from .details import extract_details
+        found = extract_details([(1, DRAWING_OCR)], filename="0d7b29d8-474be4a2-Enclosure.pdf")
+        self.assertNotIn("title", found)
+        self.assertNotIn("report_no", found)
+        self.assertEqual(found["brand"], "Promat")
+
+    def test_report_no_from_pdf_title_when_scan_has_no_number(self):
+        from .details import extract_details
+        found = extract_details([(1, "")], meta_title="R21M15-2A Promat (Scancopy).pdf")
+        self.assertEqual(found["report_no"], "R21M15-2A")
+
+    def test_parse_date(self):
+        from .details import parse_date
+        self.assertEqual(parse_date("28 JUNE 2023"), date(2023, 6, 28))
+        self.assertEqual(parse_date("14 June, 2022"), date(2022, 6, 14))
+        self.assertEqual(parse_date("June 14, 2022"), date(2022, 6, 14))
+        self.assertEqual(parse_date("2022-06-14"), date(2022, 6, 14))
+        self.assertEqual(parse_date("14/06/2022"), date(2022, 6, 14))
+        self.assertEqual(parse_date("1st March 2024"), date(2024, 3, 1))
+        self.assertEqual(parse_date("15 June , 2022"), date(2022, 6, 15))     # OCR 多了空格
+        self.assertEqual(parse_date("15 June. 2022"), date(2022, 6, 15))
+        self.assertEqual(parse_date("15 J une, 2022"), date(2022, 6, 15))     # 月份中間多了空格
+        self.assertIsNone(parse_date("31 June 2022"))
+        self.assertIsNone(parse_date("soon"))
+
+    def test_upload_prefix_is_ignored(self):
+        from .uploads import guess_title
+        self.assertEqual(guess_title("0d7b29d8-474be4a2-Enclosure.pdf"), "Enclosure")
+        self.assertEqual(guess_report_no("4e9ea076-87c4e903-R22F02-1A.pdf"), "R22F02-1A")
+
+    def test_clean_ocr_text(self):
+        from .ocr import clean_ocr_text
+        text = clean_ocr_text("消防 及 幕牆 檢測\n| ~ |\nReport No.: R22F02-1A\n")
+        self.assertEqual(text, "消防及幕牆檢測\nReport No.: R22F02-1A")
+
+
+class AutoFillTests(ReportTestData, TestCase):
+    PAGES = ["SIRIM QAS International ASSESSMENT REPORT REPORT NO.: 2023FE0315 "
+             "Date of issue : 28 JUNE 2023 Date of next review : 28 JUNE 2028 Applicant PROMAT"]
+
+    def test_blank_fields_are_filled_from_pdf(self):
+        report = self.make_report(pages=self.PAGES, filename="scan_0012.pdf")
+        self.assertEqual(report.original_name, "scan_0012.pdf")
+        self.assertEqual(report.auto_fields, ["title"])
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        report.refresh_from_db()
+        self.assertEqual((report.report_no, report.brand, report.lab),
+                         ("2023FE0315", "Promat", "SIRIM QAS International"))
+        self.assertEqual((report.issue_date, report.valid_until), (date(2023, 6, 28), date(2028, 6, 28)))
+        self.assertEqual(report.title, "scan 0012")          # 內容找不到標題 → 保留檔案名稱
+        self.assertTrue(report.is_auto("report_no"))
+        self.assertIn("lab", report.auto_fields)
+
+    def test_fields_entered_by_user_are_kept(self):
+        report = self.make_report(pages=self.PAGES, filename="a.pdf", report_no="MY-NO-1",
+                                  brand="Durasteel", valid_until=date(2030, 1, 1))
+        self.assertEqual(report.manual_fields, ["brand", "report_no", "valid_until"])
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        report.refresh_from_db()
+        self.assertEqual((report.report_no, report.brand, report.valid_until),
+                         ("MY-NO-1", "Durasteel", date(2030, 1, 1)))
+        self.assertEqual(report.lab, "SIRIM QAS International")      # 沒有填的仍然自動估計
+
+    def test_admin_edit_becomes_manual(self):
+        admin_user = User.objects.create_superuser("rep_admin", password=PW)
+        report = self.make_report(pages=self.PAGES, filename="a.pdf")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        report.refresh_from_db()
+        self.client.force_login(admin_user)
+        url = reverse("admin:reports_report_change", args=[report.pk])
+        data = {"title": report.title, "report_no": report.report_no, "brand": report.brand,
+                "lab": "Another lab", "issue_date": "2023-06-28", "valid_until": "2028-06-28", "active": "on"}
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, getattr(response, "context", None) and response.context["errors"])
+        report.refresh_from_db()
+        self.assertIn("lab", report.manual_fields)
+        self.assertNotIn("lab", report.auto_fields)
+        # 重新處理：管理員改過的測試機構不會被改回
+        Report.objects.filter(pk=report.pk).update(status=Report.PENDING)
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        report.refresh_from_db()
+        self.assertEqual(report.lab, "Another lab")
+
+
+class OCRTests(ReportTestData, TestCase):
+    def test_scanned_pages_use_ocr(self):
+        report = self.make_report(pages=["", "Some text page with enough characters here."], filename="scan.pdf")
+        ocr_text = "Report No.: R22F02-1A\nFire Resistance Performance of Partition Wall Systems"
+        with mock.patch("reports.processing.ocr_available", return_value=True), \
+                mock.patch("reports.processing.ocr_page", return_value=ocr_text) as spy, \
+                mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        spy.assert_called_once()
+        self.assertEqual(spy.call_args[0][1], 1)          # 只有第 1 頁要 OCR
+        report.refresh_from_db()
+        self.assertEqual((report.status, report.text_pages, report.ocr_pages), (Report.READY, 2, 1))
+        self.assertEqual(report.report_no, "R22F02-1A")
+        self.assertIn("OCR", report.error)
+        self.assertTrue(report.chunks.get(page_no=1).ocr)
+        self.assertFalse(report.chunks.get(page_no=2).ocr)
+
+    def test_ocr_errors_are_reported(self):
+        from .ocr import OCRError
+        report = self.make_report(pages=["", ""], filename="scan.pdf")
+        with mock.patch("reports.processing.ocr_available", return_value=True), \
+                mock.patch("reports.processing.ocr_page", side_effect=OCRError("第 1 頁 OCR 超時")):
+            process_report(claim_next_report())
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.FAILED)
+        self.assertIn("OCR 超時", report.error)
+
+    @override_settings(FB_OCR_ENABLED=False)
+    def test_ocr_can_be_switched_off(self):
+        report = self.make_report(pages=["", ""], filename="scan.pdf")
+        with mock.patch("reports.processing.ocr_page") as spy:
+            process_report(claim_next_report())
+        spy.assert_not_called()
+        report.refresh_from_db()
+        self.assertIn("未安裝 OCR", report.error)
+
+    def test_real_ocr(self):
+        """用真正的 pdftoppm + Tesseract：先把文字 PDF 轉成圖片，再包成只有圖片的「掃描件」。"""
+        from .ocr import ocr_available
+        if not ocr_available():
+            self.skipTest("未安裝 tesseract / pdftoppm")
+        scan = make_scanned_pdf(["ASSESSMENT REPORT", "Report No.: R22F02-1A", "Issue Date: 15 June, 2022"])
+        self.assertEqual(extract_pages(io.BytesIO(scan))[0][1], "")     # 確實沒有文字
+        res = save_report_file(io.BytesIO(scan), "scan.pdf")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        report = res.report
+        report.refresh_from_db()
+        self.assertEqual((report.status, report.ocr_pages), (Report.READY, 1))
+        # 不同版本的 Tesseract 讀出的字會有少許分別（例如 0 和 O），所以只檢查大致內容
+        text = report.chunks.get().text
+        self.assertTrue(report.chunks.get().ocr)
+        self.assertRegex(text, r"(?i)report\s*no", text)
+        self.assertRegex(text, r"R22F[0O]2", text)
+        self.assertRegex(text, r"2022", text)
+
+
+def make_scanned_pdf(lines):
+    """建立一頁只有圖片、沒有文字的 PDF（模擬掃描件）。只用 pdftoppm，不用其他套件。"""
+    import subprocess
+    import zlib
+
+    tmp = tempfile.mkdtemp()
+    try:
+        src = f"{tmp}/src.pdf"
+        with open(src, "wb") as fh:
+            fh.write(make_lines_pdf(lines))
+        subprocess.run(["pdftoppm", "-r", "150", "-gray", src, f"{tmp}/page"], check=True)
+        pgm = open(sorted(glob.glob(f"{tmp}/page*.pgm"))[0], "rb").read()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    # PGM 格式：P5 <闊> <高> <最大值> 然後是每點一個 byte 的灰階
+    parts = pgm.split(maxsplit=4)
+    width, height, pixels = int(parts[1]), int(parts[2]), parts[4]
+    data = zlib.compress(pixels)
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 4 0 R >> >> "
+        b"/Contents 5 0 R >>",
+        b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 "
+        b"/Filter /FlateDecode /Length %d >>\nstream\n" % (width, height, len(data)) + data + b"\nendstream",
+    ]
+    content = b"q 595 0 0 842 0 0 cm /Im1 Do Q"
+    objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
+    for off in offsets:
+        out.write(b"%010d 00000 n \n" % off)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref))
+    return out.getvalue()
+
+
+def make_lines_pdf(lines):
+    """一頁 PDF，每行一句、字體較大（OCR 較易讀）。"""
+    ops = ["BT", "/F1 16 Tf", "60 760 Td", "28 TL"] + [f"({ln}) Tj T*" for ln in lines] + ["ET"]
+    stream = "\n".join(ops).encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> "
+        b"/Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+    ]
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
+    for off in offsets:
+        out.write(b"%010d 00000 n \n" % off)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref))
+    return out.getvalue()

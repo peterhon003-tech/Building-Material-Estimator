@@ -1,9 +1,10 @@
-"""載入初始材料、價錢和系統配方，並建立「價錢管理員」群組。
+"""載入初始材料、價錢和系統配方，並建立「估價員」「價錢管理員」「報告管理員」群組。
 
 只會新增缺少的資料，不會覆蓋已修改的內容，所以每次啟動執行也安全。
 """
 from decimal import Decimal
 
+from django.apps import apps
 from django.contrib.auth.models import Group, Permission
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -20,6 +21,10 @@ ESTIMATOR_GROUP = "估價員"
 ESTIMATOR_PERMS = ["view_material", "view_materialprice"]
 PRICE_MANAGER_GROUP = "價錢管理員"
 PRICE_MANAGER_PERMS = ["view_material", "add_material", "change_material", "view_materialprice", "add_materialprice"]
+# 測試報告庫（reports app）：估價員可以搜尋和開啟；報告管理員可以上載和管理
+ESTIMATOR_REPORT_PERMS = ["view_report"]
+REPORT_MANAGER_GROUP = "報告管理員"
+REPORT_MANAGER_PERMS = ["view_report", "add_report", "change_report", "delete_report"]
 
 
 def _dec(v):
@@ -193,6 +198,12 @@ class Command(BaseCommand):
             group, _ = Group.objects.get_or_create(name=name)
             group.permissions.add(*Permission.objects.filter(
                 content_type__app_label="estimator", codename__in=perms))
+        if apps.is_installed("reports"):
+            for name, perms in [(ESTIMATOR_GROUP, ESTIMATOR_REPORT_PERMS),
+                                (REPORT_MANAGER_GROUP, REPORT_MANAGER_PERMS)]:
+                group, _ = Group.objects.get_or_create(name=name)
+                group.permissions.add(*Permission.objects.filter(
+                    content_type__app_label="reports", codename__in=perms))
 
         if options.get("verbosity", 1) > 0:
             self.stdout.write(self.style.SUCCESS(

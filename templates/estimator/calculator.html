@@ -76,7 +76,7 @@
     </div>
   </div>
   <p class="muted" style="margin:0">
-    F.R.R. {{ result.system.frr_label }} · {% t "測試報告" %} {{ result.system.report_no }} ·
+    F.R.R. {{ result.system.frr_label }} · {% t "測試報告" %} {{ result.system.report_no }}{% for r in report_links %} <a href="{% url 'report_pdf' r.pk %}" target="_blank" rel="noopener" title="{{ r.label }}">{% t "查看報告" %}</a>{% endfor %} ·
     {% if result.system.overall_thickness_mm %}{% t "系統總厚度" %} {{ result.system.overall_thickness_mm }}mm ·{% endif %}
     {% if result.partition and result.system.is_membrane %}<strong>RHS：{% if result.rhs %}{{ result.rhs }}{% else %}{% t "材料表沒有合用的 RHS" %}{% endif %}</strong> ·{% elif result.partition %}<strong>Stud：{% if result.stud %}{{ result.stud }}{% else %}{% t "材料表沒有合用的槽鐵" %}{% endif %}</strong> ·{% endif %}
     {% if can_see_price %}{% t "價錢日期" %} {{ result.on_date|date:"Y-m-d" }}{% endif %}

@@ -4,6 +4,7 @@ from decimal import Decimal
 from io import BytesIO
 from urllib.parse import quote, urlencode
 
+from django.apps import apps as django_apps
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.paginator import Paginator
@@ -128,6 +129,7 @@ def calculator(request):
         "span_choices": services.span_choices(),
         "membrane_types": [str(t) for t in FireSystem.MEMBRANE_TYPES],
         "result": result,
+        "report_links": _report_links(request, result),
         "not_available": not_available,
         "partition_error": partition_error,
         "can_see_price": show_prices(request),          # 這次是否顯示價錢欄
@@ -206,6 +208,15 @@ def calculator_export_adjusted(request):
     content = build_calc_xlsx(result, user=request.user.get_username(), show_prices=with_prices,
                               t=tr, adjusted=True)
     return _xlsx_response(content, system, with_prices, result.on_date, adjusted=True, part=part)
+
+
+def _report_links(request, result):
+    """計價結果的「查看報告」連結（測試報告庫已安裝、有權限、而且上載了相關報告才有）。"""
+    if result is None or not django_apps.is_installed("reports") \
+            or not request.user.has_perm("reports.view_report"):
+        return []
+    from reports.links import reports_for
+    return reports_for(result.system.report_no)
 
 
 # ---------- 原料價錢 ----------

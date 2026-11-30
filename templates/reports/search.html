@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load fb %}
+{% block title %}{% t "測試報告" %} · {% t "防火板計價系統" %}{% endblock %}
+{% block content %}
+<style>
+  .hit { border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin-bottom:10px; }
+  .hit h3 { font-size:15px; margin:0 0 4px; }
+  .hit p { margin:4px 0 0; font-size:14px; }
+  .hit mark { background:#fff1a8; padding:0 1px; }
+  .hit .meta { font-size:12px; color:var(--muted); }
+</style>
+<h1>{% t "測試報告" %}</h1>
+{% if can_upload %}<p><a class="btn secondary" href="{% url 'report_upload' %}">{% t "上載報告" %}</a></p>{% endif %}
+
+<form method="get" class="card row" style="padding:10px 16px">
+  <label style="flex:1; min-width:260px">{% t "搜尋" %}
+    <input type="search" name="q" value="{{ q }}" maxlength="200" autofocus
+           placeholder="{% t "例如：天花 2 小時 板厚、R23D34、stud spacing" %}">
+  </label>
+  <label>{% t "品牌" %}
+    <select name="brand">
+      <option value="">{% t "全部" %}</option>
+      {% for b in brands %}<option value="{{ b }}" {% if b == brand %}selected{% endif %}>{{ b }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{% t "報告" %}
+    <select name="report" style="max-width:280px">
+      <option value="">{% t "全部" %}</option>
+      {% for r in reports %}<option value="{{ r.pk }}" {% if r.pk == report_id %}selected{% endif %}>{{ r.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label style="flex-direction:row; align-items:center; gap:6px"><input type="checkbox" name="expired" value="1" {% if include_expired %}checked{% endif %}> {% t "包括已過期報告" %}</label>
+  <button class="btn" type="submit">{% t "搜尋" %}</button>
+</form>
+<p class="muted">{% t "可以用關鍵字（報告編號、型號、數字）或用自己的說法發問；中英文都可以。結果註明報告和頁數，請按「開啟 PDF」核對原文。" %}
+{% if pending_count %}<br>{% t "另有 {n} 份報告正在處理，完成後才搜尋得到。" n=pending_count %}{% endif %}</p>
+
+{% if result %}
+  {% if result.warning %}<div class="warnbox" style="margin-bottom:12px">{% t result.warning %}</div>{% endif %}
+  {% for hit in result.hits %}
+  <div class="hit">
+    <h3>{{ hit.report.label }}
+      {% if hit.report.brand %}<span class="tag">{{ hit.report.brand }}</span>{% endif %}
+      {% if hit.report.expired %}<span class="tag" style="color:#cf222e">{% t "已過期" %}</span>{% endif %}
+    </h3>
+    <div class="meta">{% t "第 {n} 頁" n=hit.page_no %}
+      {% if hit.chunk.ocr %} · <span title="{% t "掃描頁面，用 OCR 讀出的文字可能有錯字，請以 PDF 原文為準" %}">{% t "OCR 文字" %}</span>{% endif %}
+      {% if hit.report.lab %} · {{ hit.report.lab }}{% endif %}
+      {% if hit.report.valid_until %} · {% t "有效期至" %} {{ hit.report.valid_until|date:"Y-m-d" }}{% endif %}
+      · <a href="{% url 'report_pdf' hit.report.pk %}?page={{ hit.page_no }}#page={{ hit.page_no }}" target="_blank" rel="noopener">{% t "開啟 PDF（第 {n} 頁）" n=hit.page_no %}</a>
+    </div>
+    <p>{{ hit.snippet }}</p>
+  </div>
+  {% empty %}
+  <p class="muted">{% t "找不到相關內容。可以試試換個說法，或用較少字。" %}</p>
+  {% endfor %}
+{% else %}
+  <h2>{% t "報告列表" %}</h2>
+  <table>
+    <thead><tr><th>{% t "報告編號" %}</th><th>{% t "標題" %}</th><th>{% t "品牌" %}</th><th>{% t "測試機構" %}</th><th>{% t "發出日期" %}</th><th>{% t "有效期至" %}</th><th class="num">{% t "頁數" %}</th><th></th></tr></thead>
+    <tbody>
+    {% for r in reports %}
+      <tr>
+        <td style="white-space:nowrap">{{ r.report_no|default:"—" }}</td>
+        <td>{{ r.title }}</td>
+        <td>{{ r.brand|default:"—" }}</td>
+        <td>{{ r.lab|default:"—" }}</td>
+        <td style="white-space:nowrap">{{ r.issue_date|date:"Y-m-d"|default:"—" }}</td>
+        <td style="white-space:nowrap">{% if r.valid_until %}{{ r.valid_until|date:"Y-m-d" }}{% if r.expired %} <span class="tag" style="color:#cf222e">{% t "已過期" %}</span>{% endif %}{% else %}—{% endif %}</td>
+        <td class="num">{{ r.pages }}</td>
+        <td><a href="{% url 'report_pdf' r.pk %}" target="_blank" rel="noopener">{% t "開啟 PDF" %}</a></td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="8" class="muted">{% t "未有報告" %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+{% endblock %}

@@ -4,6 +4,8 @@
 #
 #  - Dumps the whole PostgreSQL database to BACKUP_DIR/daily
 #  - The first backup of each month is also kept in "monthly"
+#  - Test report PDFs (reports app) are mirrored to BACKUP_DIR/reports
+#    (new files only; PDFs deleted in the system are kept in the backup)
 #  - Results are written to backup.log; exit code 1 on failure
 #  - Run as root from cron, e.g. every hour:
 #      5 * * * * /opt/fireboard/backup_fireboard.sh
@@ -66,7 +68,29 @@ if [ -n "$COPY_TO" ]; then
     fi
 fi
 
-# ---------- 6. Remove old backups ----------
+# ---------- 6. Test report PDFs ----------
+# PDFs live in the Docker volume mounted at /app/private in the web container.
+# Files are never changed after upload (named by their fingerprint), so copying
+# only new files is enough. A failure here does not fail the database backup.
+WEB_ID=$(docker compose ps -q web)
+PDF_SRC=""
+[ -n "$WEB_ID" ] && PDF_SRC=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/private"}}{{.Source}}{{end}}{{end}}' "$WEB_ID" 2>/dev/null)
+if [ -z "$PDF_SRC" ]; then
+    log "[WARNING] Report PDFs not backed up - web container not running or no /app/private volume"
+elif [ -d "$PDF_SRC/reports" ]; then
+    mkdir -p "$BACKUP_DIR/reports"
+    if command -v rsync >/dev/null 2>&1; then
+        rsync -rt --ignore-existing "$PDF_SRC/reports/" "$BACKUP_DIR/reports/" 2>>"$LOG" \
+            && log "[OK] Report PDFs: $(find "$BACKUP_DIR/reports" -name '*.pdf' | wc -l) file(s) in $BACKUP_DIR/reports" \
+            || log "[WARNING] Could not copy report PDFs - the database backup itself is OK"
+    else
+        cp -rn "$PDF_SRC/reports/." "$BACKUP_DIR/reports/" 2>>"$LOG" \
+            && log "[OK] Report PDFs copied to $BACKUP_DIR/reports" \
+            || log "[WARNING] Could not copy report PDFs - the database backup itself is OK"
+    fi
+fi
+
+# ---------- 7. Remove old backups ----------
 find "$DAILY" -name 'fireboard-*.dump' -mtime +"$DAILY_KEEP" -delete
 find "$MONTHLY" -name 'fireboard-*.dump' -mtime +"$MONTHLY_KEEP" -delete
 

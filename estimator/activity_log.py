@@ -1,7 +1,7 @@
 """使用紀錄：誰（帳戶、IP）在甚麼時間做了甚麼重要操作。見「系統管理 → 使用紀錄」。
 
 記錄：登入、登出、登入失敗、計算、匯出／下載、查看價錢、更新價錢、Excel 匯入、新增材料、
-報價（儲存、發出、取消、修訂、修改項目）、系統管理的新增／修改／刪除，及其他送出資料的操作。
+報價（儲存、發出、取消、修訂、修改項目）、測試報告（搜尋、開啟、上載）、系統管理的新增／修改／刪除，及其他送出資料的操作。
 一般瀏覽頁面不記錄。密碼、表格暗碼等敏感資料一律不記錄。保留 FB_ACTIVITY_KEEP_DAYS 天（預設 365）。
 記錄出錯時不會影響網站本身（只會少記一筆）。
 """
@@ -41,6 +41,8 @@ ROUTES = {
     "quote_item_delete": ("quote", "POST"),
     "quote_item_move": ("quote", "POST"),
     "quote_export": ("export", "GET"),
+    "report_pdf": ("report_view", "GET"),
+    "report_upload": ("report_upload", "POST"),
 }
 SKIP = {"login", "logout", "set_language", "password_change", "password_change_done"}
 CALC_KEYS = ["brand", "system_type", "hours", "height", "stress", "area", "view"]
@@ -127,6 +129,11 @@ class ActivityLogMiddleware:
             if request.method == "GET" and any(request.GET.get(k) for k in ("area", "system_type", "brand")):
                 detail = "; ".join(f"{k}={request.GET[k][:60]}" for k in CALC_KEYS if request.GET.get(k))
                 record("calc", request, detail=detail, status=status)
+            return
+        if name == "report_search":
+            # 只記錄有輸入搜尋字眼的搜尋（打開頁面不記錄）
+            if request.method == "GET" and request.GET.get("q", "").strip():
+                record("report_search", request, detail=request.GET.urlencode()[:500], status=status)
             return
         route = ROUTES.get(name)
         if route and route[1] == request.method:
