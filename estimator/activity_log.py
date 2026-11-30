@@ -1,7 +1,7 @@
 """使用紀錄：誰（帳戶、IP）在甚麼時間做了甚麼重要操作。見「系統管理 → 使用紀錄」。
 
 記錄：登入、登出、登入失敗、計算、匯出／下載、查看價錢、更新價錢、Excel 匯入、新增材料、
-報價（儲存、發出、取消、修訂、修改項目）、測試報告（搜尋、開啟、上載）、系統管理的新增／修改／刪除，及其他送出資料的操作。
+報價（儲存、發出、取消、修訂、修改項目）、測試報告（搜尋、開啟、上載、AI 回答）、系統管理的新增／修改／刪除，及其他送出資料的操作。
 一般瀏覽頁面不記錄。密碼、表格暗碼等敏感資料一律不記錄。保留 FB_ACTIVITY_KEEP_DAYS 天（預設 365）。
 記錄出錯時不會影響網站本身（只會少記一筆）。
 """
@@ -43,6 +43,7 @@ ROUTES = {
     "quote_export": ("export", "GET"),
     "report_pdf": ("report_view", "GET"),
     "report_upload": ("report_upload", "POST"),
+    "report_answer": ("report_answer", "POST"),
 }
 SKIP = {"login", "logout", "set_language", "password_change", "password_change_done"}
 CALC_KEYS = ["brand", "system_type", "hours", "height", "stress", "area", "view"]

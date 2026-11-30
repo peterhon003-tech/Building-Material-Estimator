@@ -1,0 +1,22 @@
+{% load fb %}{% if answer.error %}
+<div class="warnbox">{% t "AI 暫時未能回答：" %}{{ answer.error }}<br>{% t "下面的搜尋結果仍然可以使用。" %}</div>
+{% else %}
+<div class="ai-text">{{ answer.html }}</div>
+{% for w in answer.warnings %}<div class="warnbox">{% t w %}</div>{% endfor %}
+{% if search_warning %}<div class="warnbox">{% t search_warning %}</div>{% endif %}
+{% if answer.sources %}
+<details class="ai-sources" {% if not answer.not_found %}open{% endif %}>
+  <summary>{% t "AI 讀過的原文（{n} 段）" n=answer.sources|length %}</summary>
+  <ol>
+  {% for s in answer.sources %}
+    <li value="{{ s.number }}" class="{% if s.number in answer.cited %}used{% endif %}">
+      <a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.report.label }} · {% t "第 {n} 頁" n=s.page_no %}</a>
+      {% if s.chunk.ocr %}<span class="muted">（{% t "OCR 文字" %}）</span>{% endif %}
+      {% if s.number in answer.cited %}<span class="tag">{% t "已引用" %}</span>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+</details>
+{% endif %}
+<p class="muted" style="margin:8px 0 0">{% t "{model} · {s} 秒。AI 可能出錯：請按 [1] [2] 等出處開啟 PDF 核對原文。" model=answer.model s=answer.seconds %}</p>
+{% endif %}

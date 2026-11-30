@@ -8,7 +8,7 @@ import math
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from reports.embeddings import EmbeddingError, embed, ollama_version
+from reports.embeddings import EmbeddingError, embed, installed_models, ollama_version
 from reports.models import EMBED_DIM
 
 SAMPLES = [
@@ -40,3 +40,20 @@ class Command(BaseCommand):
         for i in range(1, len(SAMPLES)):
             score = cosine(vectors[0], vectors[i])
             self.stdout.write(f"  「{SAMPLES[0]}」vs「{SAMPLES[i]}」：{score:.3f}")
+
+        # AI 回答用的生成模型
+        model = settings.FB_CHAT_MODEL
+        if not model:
+            self.stdout.write("AI 回答：未設定（FB_CHAT_MODEL 是空的）")
+            return
+        try:
+            names = installed_models()
+        except EmbeddingError as e:
+            raise CommandError(str(e))
+        wanted = model if ":" in model else f"{model}:latest"
+        if wanted in names:
+            self.stdout.write(self.style.SUCCESS(f"[OK] AI 回答模型 {model} 已下載"))
+        else:
+            self.stdout.write(self.style.WARNING(
+                f"[!] Ollama 未有 AI 回答模型 {model}。請在 Windows 執行：ollama pull {model}"
+                f"\n    已下載的模型：{', '.join(names) or '（沒有）'}"))

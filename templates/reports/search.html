@@ -8,6 +8,13 @@
   .hit p { margin:4px 0 0; font-size:14px; }
   .hit mark { background:#fff1a8; padding:0 1px; }
   .hit .meta { font-size:12px; color:var(--muted); }
+  .ai { border:1px solid #b6d4fe; background:#f4f8ff; border-radius:8px; padding:12px 16px; margin-bottom:16px; }
+  .ai h2 { font-size:16px; margin:0 0 8px; }
+  .ai .ai-text { font-size:15px; line-height:1.7; }
+  .ai a.cite { text-decoration:none; font-size:12px; vertical-align:super; padding:0 1px; }
+  .ai .ai-sources { margin-top:10px; font-size:13px; }
+  .ai .ai-sources li.used a { font-weight:600; }
+  .ai .warnbox { margin-top:8px; }
 </style>
 <h1>{% t "測試報告" %}</h1>
 {% if can_upload %}<p><a class="btn secondary" href="{% url 'report_upload' %}">{% t "上載報告" %}</a></p>{% endif %}
@@ -36,6 +43,42 @@
 {% if pending_count %}<br>{% t "另有 {n} 份報告正在處理，完成後才搜尋得到。" n=pending_count %}{% endif %}</p>
 
 {% if result %}
+  {% if answer_enabled and result.hits %}
+  <div class="ai" id="ai-box">
+    <h2>{% t "AI 回答" %} <span class="muted" style="font-weight:normal">（{{ chat_model }}，{% t "第二階段，試用" %}）</span></h2>
+    <div id="ai-result">
+      <button type="button" class="btn secondary" id="ai-btn">{% t "請 AI 根據報告回答" %}</button>
+      <span class="muted">{% t "AI 只會用下面找到的原文作答，並註明出處；約需 10–40 秒。" %}</span>
+    </div>
+  </div>
+  <form id="ai-form" hidden>{% csrf_token %}
+    <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="brand" value="{{ brand }}">
+    <input type="hidden" name="report" value="{{ report_id|default_if_none:'' }}">
+    <input type="hidden" name="expired" value="{% if include_expired %}1{% endif %}">
+  </form>
+  <script>
+  (function () {
+    var box = document.getElementById("ai-result");
+    var waiting = "{% filter escapejs %}{% t "AI 正在閱讀報告原文，請稍候……（第一次使用要載入模型，會較慢）" %}{% endfilter %}";
+    var failed = "{% filter escapejs %}{% t "AI 暫時未能回答，請稍後再試；下面的搜尋結果仍然可以使用。" %}{% endfilter %}";
+    function ask() {
+      box.innerHTML = '<span class="muted"></span>';
+      box.firstChild.textContent = waiting;
+      fetch("{% url 'report_answer' %}", {method: "POST", body: new FormData(document.getElementById("ai-form")),
+                                          credentials: "same-origin"})
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (data.html) { box.innerHTML = data.html; }
+          else { box.textContent = data.error || failed; }
+        })
+        .catch(function () { box.textContent = failed; });
+    }
+    var btn = document.getElementById("ai-btn");
+    if (btn) btn.addEventListener("click", ask);
+    {% if answer_auto %}ask();{% endif %}
+  })();
+  </script>
+  {% endif %}
   {% if result.warning %}<div class="warnbox" style="margin-bottom:12px">{% t result.warning %}</div>{% endif %}
   {% for hit in result.hits %}
   <div class="hit">

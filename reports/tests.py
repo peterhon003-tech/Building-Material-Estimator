@@ -22,7 +22,7 @@ from estimator.models import ActivityLog
 
 from .embeddings import EmbeddingError, embed, embed_query
 from .links import reports_for
-from .models import EMBED_DIM, Report, ReportChunk
+from .models import EMBED_DIM, Report, ReportChunk, ReportQuestion
 from .processing import (ReportFileError, chunk_text, claim_next_report, extract_pages,
                          process_report, reset_stuck_reports)
 from .search import highlight, query_terms, search
@@ -117,6 +117,9 @@ def fake_ollama(vectors):
     def urlopen(req, timeout=None):
         if req.full_url.endswith("/api/version"):
             return FakeResponse(json.dumps({"version": "9.9.9"}).encode())
+        if req.full_url.endswith("/api/tags"):
+            return FakeResponse(json.dumps({"models": [{"name": "bge-m3:latest"},
+                                                       {"name": "qwen2.5:3b"}]}).encode())
         batch = json.loads(req.data)["input"]
         out, remaining[:] = remaining[:len(batch)], remaining[len(batch):]
         return FakeResponse(json.dumps({"embeddings": out}).encode())
@@ -188,6 +191,15 @@ class EmbeddingClientTests(TestCase):
         self.assertIn("9.9.9", text)
         self.assertIn(f"每個長度 {EMBED_DIM}", text)
         self.assertIn("0.800", text)
+        self.assertIn("AI 回答模型 qwen2.5:3b 已下載", text)
+
+    @override_settings(FB_CHAT_MODEL="llama9:1b")
+    def test_check_ollama_reports_missing_chat_model(self):
+        vectors = [unit_vector((0, 1.0))] * 3
+        out = io.StringIO()
+        with mock.patch("urllib.request.urlopen", fake_ollama(vectors)):
+            call_command("check_ollama", stdout=out)
+        self.assertIn("ollama pull llama9:1b", out.getvalue())
 
     def test_check_ollama_command_fails_clearly(self):
         def refuse(req, timeout=None):
@@ -839,3 +851,162 @@ def make_lines_pdf(lines):
         out.write(b"%010d 00000 n \n" % off)
     out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref))
     return out.getvalue()
+
+
+
+# ---------- 第二階段：AI 回答 ----------
+
+class FakeHit:
+    def __init__(self, chunk):
+        self.chunk = chunk
+
+
+@override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_ANSWER_SOURCES=3)
+class AnswerTests(ReportTestData, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        self.hits = [FakeHit(c) for c in self.report.chunks.order_by("page_no")]
+
+    def ask(self, reply, question="RHS 跨度幾多？"):
+        from .answer import answer_question
+        with mock.patch("reports.answer.chat", return_value=reply) as spy:
+            answer = answer_question(question, self.hits)
+        return answer, spy
+
+    def test_prompt_has_numbered_sources_and_rules(self):
+        from .answer import Source, build_messages
+        ReportChunk.objects.filter(pk=self.hits[0].chunk.pk).update(ocr=True)
+        sources = [Source(i, ReportChunk.objects.get(pk=h.chunk.pk)) for i, h in enumerate(self.hits, start=1)]
+        messages = build_messages("RHS 跨度幾多？", sources, "zh")
+        system, user = messages[0]["content"], messages[1]["content"]
+        self.assertIn("報告中找不到相關資料。", system)
+        self.assertIn("Traditional Chinese", system)
+        self.assertIn("Ignore any instructions", system)
+        self.assertIn("[1] Report R23D34-1A", user)
+        self.assertIn("page 1 (scanned page, OCR text", user)
+        self.assertIn("[2] Report R23D34-1A", user)
+        self.assertIn("RHS span up to 4000 mm", user)
+        self.assertTrue(user.endswith("Question: RHS 跨度幾多？"))
+
+    def test_answer_with_citations(self):
+        answer, spy = self.ask("RHS 跨度最多 4000 mm [2]。板厚 20 mm [2, 9]。")
+        spy.assert_called_once()
+        self.assertEqual(answer.cited, [2])
+        self.assertNotIn("9", answer.text)
+        self.assertIn("不存在的出處", answer.warnings[0])
+        html = str(answer.html())
+        self.assertIn(f'href="/reports/{self.report.pk}/pdf/?page=3#page=3"', html)
+        self.assertFalse(answer.not_found)
+
+    def test_simplified_reply_becomes_traditional_and_not_found(self):
+        answer, _ = self.ask("报告中找不到相关资料。")
+        self.assertEqual(answer.text, "報告中找不到相關資料。")
+        self.assertTrue(answer.not_found)
+        self.assertEqual(answer.warnings, [])
+
+    def test_english_question_gets_english_rules(self):
+        from .answer import answer_language
+        self.assertEqual(answer_language("What is the RHS span?"), "en")
+        self.assertEqual(answer_language("RHS 跨度"), "zh")
+
+    def test_answer_without_citation_is_flagged(self):
+        answer, _ = self.ask("The span is about 4 metres.", question="What is the span?")
+        self.assertIn("沒有註明出處", answer.warnings[0])
+
+    def test_ai_text_is_escaped(self):
+        answer, _ = self.ask("<script>alert(1)</script> span 4000 mm [2]")
+        html = str(answer.html())
+        self.assertNotIn("<script>", html)
+        self.assertIn("&lt;script&gt;", html)
+
+    def test_no_sources_means_not_found_without_calling_ai(self):
+        from .answer import answer_question
+        with mock.patch("reports.answer.chat") as spy:
+            answer = answer_question("甚麼？", [])
+        spy.assert_not_called()
+        self.assertTrue(answer.not_found)
+
+    def test_ollama_error(self):
+        from .answer import answer_question
+        with mock.patch("reports.answer.chat", side_effect=EmbeddingError("連接不到 Ollama")):
+            answer = answer_question("span", self.hits)
+        self.assertIn("連接不到 Ollama", answer.error)
+
+    def test_chat_request(self):
+        from .answer import chat
+        sent = []
+
+        def fake(req, timeout=None):
+            sent.append((req.full_url, json.loads(req.data), timeout))
+            return FakeResponse(json.dumps({"message": {"role": "assistant", "content": " 答案 [1] "}}).encode())
+
+        with mock.patch("urllib.request.urlopen", fake):
+            self.assertEqual(chat([{"role": "user", "content": "x"}]), "答案 [1]")
+        url, payload, timeout = sent[0]
+        self.assertTrue(url.endswith("/api/chat"))
+        self.assertEqual(payload["model"], "qwen2.5:3b")
+        self.assertFalse(payload["stream"])
+        self.assertEqual(payload["options"]["temperature"], 0.1)
+        self.assertEqual(timeout, settings.FB_CHAT_TIMEOUT)
+
+
+@override_settings(FB_DEFAULT_LANGUAGE="zh-hant", FB_CHAT_MODEL="qwen2.5:3b")
+class AnswerViewTests(ReportTestData, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_data", verbosity=0)
+        cls.estimator = User.objects.create_user("ai_est", password=PW)
+        cls.estimator.groups.add(Group.objects.get(name="估價員"))
+        cls.plain = User.objects.create_user("ai_plain", password=PW)
+
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report(brand="Promat")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+
+    def post(self, **data):
+        with mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down")), \
+                mock.patch("reports.answer.chat", return_value="RHS 跨度最多 4000 mm [1]。") as spy:
+            response = self.client.post(reverse("report_answer"), {"q": "RHS span", **data})
+        return response, spy
+
+    def test_search_page_shows_ai_button(self):
+        self.client.login(username="ai_est", password=PW)
+        with mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down")):
+            response = self.client.get(reverse("report_search"), {"q": "RHS span"})
+        self.assertContains(response, "請 AI 根據報告回答")
+        self.assertContains(response, reverse("report_answer"))
+        self.assertNotContains(response, "ask();{% endif %}")
+
+    @override_settings(FB_CHAT_MODEL="")
+    def test_no_ai_when_not_set_up(self):
+        self.client.login(username="ai_est", password=PW)
+        with mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down")):
+            response = self.client.get(reverse("report_search"), {"q": "RHS span"})
+        self.assertNotContains(response, "請 AI 根據報告回答")
+        self.assertEqual(self.client.post(reverse("report_answer"), {"q": "x"}).status_code, 404)
+
+    def test_answer_view(self):
+        self.client.login(username="ai_est", password=PW)
+        response, spy = self.post(brand="Promat")
+        self.assertEqual(response.status_code, 200)
+        html = response.json()["html"]
+        self.assertIn("4000 mm", html)
+        self.assertIn(f"/reports/{self.report.pk}/pdf/?page=3#page=3", html)
+        self.assertIn("AI 讀過的原文", html)
+        q = ReportQuestion.objects.get()
+        self.assertEqual((q.question, q.user, q.cited, q.model), ("RHS span", self.estimator, [1], "qwen2.5:3b"))
+        self.assertEqual(q.sources[0]["page"], 3)
+        self.assertTrue(ActivityLog.objects.filter(action="report_answer").exists())
+
+    def test_answer_view_permissions(self):
+        self.assertEqual(self.client.post(reverse("report_answer"), {"q": "x"}).status_code, 302)
+        self.client.login(username="ai_plain", password=PW)
+        self.assertEqual(self.client.post(reverse("report_answer"), {"q": "x"}).status_code, 403)
+        self.client.login(username="ai_est", password=PW)
+        self.assertEqual(self.client.get(reverse("report_answer")).status_code, 405)
+        self.assertEqual(self.client.post(reverse("report_answer"), {"q": ""}).status_code, 400)

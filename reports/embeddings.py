@@ -20,6 +20,9 @@ class EmbeddingError(Exception):
     """連接不到 Ollama、模型未下載、或回傳的向量不正確。訊息會直接顯示給管理員。"""
 
 
+OllamaError = EmbeddingError     # AI 回答（answer.py）也用同一種錯誤
+
+
 def _base_url():
     return settings.FB_OLLAMA_URL.rstrip("/")
 
@@ -41,6 +44,16 @@ def _request(path, payload=None, timeout=None):
         raise EmbeddingError(f"連接不到 Ollama（{url}）：{e}") from e
     except ValueError as e:
         raise EmbeddingError(f"Ollama 的回覆不是 JSON：{e}") from e
+
+
+def ollama_request(path, payload=None, timeout=None):
+    """給其他模組（例如 AI 回答）呼叫 Ollama 用。"""
+    return _request(path, payload, timeout)
+
+
+def installed_models():
+    """Ollama 已下載的模型名稱，例如 ["bge-m3:latest", "qwen2.5:3b"]。"""
+    return [m.get("name", "") for m in _request("/api/tags", timeout=10).get("models", [])]
 
 
 def ollama_version():

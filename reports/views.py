@@ -3,13 +3,16 @@ import re
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, JsonResponse
+from django.template.loader import render_to_string
+from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, redirect, render
 from django.conf import settings
 
 from estimator.i18n import tr
 
-from .models import Report
+from . import answer as ai
+from .models import Report, ReportQuestion
 from .search import search
 from .uploads import save_report_file
 
@@ -22,14 +25,19 @@ def _visible_reports():
     return Report.objects.filter(active=True)
 
 
+def _search_params(data):
+    q = data.get("q", "").strip()[:200]
+    brand = data.get("brand", "").strip()[:50]
+    report_id = data.get("report", "")
+    report_id = int(report_id) if report_id.isdigit() else None
+    include_expired = data.get("expired") == "1"
+    return q, brand, report_id, include_expired
+
+
 @login_required
 @permission_required(VIEW_PERM, raise_exception=True)
 def report_search(request):
-    q = request.GET.get("q", "").strip()[:200]
-    brand = request.GET.get("brand", "").strip()[:50]
-    report_id = request.GET.get("report", "")
-    report_id = int(report_id) if report_id.isdigit() else None
-    include_expired = request.GET.get("expired") == "1"
+    q, brand, report_id, include_expired = _search_params(request.GET)
 
     result = search(q, brand=brand, report_id=report_id, include_expired=include_expired) if q else None
     reports = _visible_reports().filter(status=Report.READY)
@@ -41,7 +49,37 @@ def report_search(request):
         "reports": reports.order_by("brand", "report_no", "title"),
         "pending_count": _visible_reports().filter(status__in=[Report.PENDING, Report.PROCESSING]).count(),
         "can_upload": request.user.has_perm(ADD_PERM),
+        "answer_enabled": ai.enabled(),
+        "answer_auto": settings.FB_ANSWER_AUTO,
+        "chat_model": settings.FB_CHAT_MODEL,
     })
+
+
+@require_POST
+@login_required
+@permission_required(VIEW_PERM, raise_exception=True)
+def report_answer(request):
+    """AI 回答：由搜尋頁用 JavaScript 呼叫，回傳答案的 HTML 片段。"""
+    if not ai.enabled():
+        return JsonResponse({"html": "", "error": tr("未設定 AI 回答。")}, status=404)
+    q, brand, report_id, include_expired = _search_params(request.POST)
+    if not q:
+        return JsonResponse({"html": "", "error": tr("請輸入問題。")}, status=400)
+    result = search(q, brand=brand, report_id=report_id, include_expired=include_expired)
+    answer = ai.answer_question(q, result.hits)
+    ReportQuestion.objects.create(
+        user=request.user, question=q,
+        filters={"brand": brand, "report": report_id, "expired": include_expired},
+        answer=answer.text,
+        sources=[{"n": s.number, "report": s.report.pk, "report_no": s.report.report_no,
+                  "page": s.page_no, "chunk": s.chunk.pk} for s in answer.sources],
+        cited=answer.cited, not_found=answer.not_found,
+        warnings="\n".join(answer.warnings), error=answer.error,
+        model=answer.model, seconds=answer.seconds,
+    )
+    html = render_to_string("reports/_answer.html", {"answer": answer, "search_warning": result.warning},
+                            request=request)
+    return JsonResponse({"html": html})
 
 
 @login_required

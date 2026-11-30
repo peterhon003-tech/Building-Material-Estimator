@@ -9,7 +9,7 @@ from django.utils.html import format_html
 
 from estimator.i18n import tl, tr
 
-from .models import Report
+from .models import Report, ReportQuestion
 
 
 @admin.register(Report)
@@ -76,3 +76,26 @@ class ReportAdmin(admin.ModelAdmin):
     def hide_reports(self, request, queryset):
         n = queryset.update(active=False)
         self.message_user(request, tr("已隱藏 {n} 份報告。", n=n))
+
+
+@admin.register(ReportQuestion)
+class ReportQuestionAdmin(admin.ModelAdmin):
+    """AI 回答紀錄：只可查看（用來檢查答案質素）。"""
+    list_display = ["created_at", "user", "question", "short_answer", "not_found", "has_warning", "seconds", "model"]
+    list_filter = ["not_found", "model"]
+    search_fields = ["question", "answer"]
+    date_hierarchy = "created_at"
+
+    @admin.display(description=tl("答案"))
+    def short_answer(self, obj):
+        return (obj.error and f"[{tr('錯誤')}] {obj.error}" or obj.answer)[:120]
+
+    @admin.display(description=tl("警告"), boolean=True)
+    def has_warning(self, obj):
+        return bool(obj.warnings or obj.error)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

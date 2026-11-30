@@ -713,4 +713,36 @@ EN = {
         "Fields left blank are detected from pages 1–2 of the PDF (report no., title, brand, laboratory, dates). Fields you fill in are never changed.",
     "掃描的頁面會自動用 OCR 讀出文字。": "Scanned pages are read automatically by OCR.",
     "標示 * 的資料是系統估計的，請核對；要修改請到「管理報告」。": "Values marked * were detected automatically; please check them. To edit, go to \"Manage reports\".",
+    # ---------- AI 回答（第二階段） ----------
+    "答案": "Answer",
+    "警告": "Warning",
+    "錯誤": "Error",
+    "問題": "Question",
+    "出處": "Sources",
+    "引用了的出處": "Cited sources",
+    "找不到": "Not found",
+    "模型": "Model",
+    "用了多少秒": "Seconds",
+    "AI 回答紀錄": "AI answer log",
+    "未設定 AI 回答。": "AI answers are not set up.",
+    "請輸入問題。": "Please enter a question.",
+    "AI 暫時未能回答：": "AI could not answer right now: ",
+    "下面的搜尋結果仍然可以使用。": "The search results below can still be used.",
+    "AI 讀過的原文（{n} 段）": "Source passages given to the AI ({n})",
+    "已引用": "Cited",
+    "{model} · {s} 秒。AI 可能出錯：請按 [1] [2] 等出處開啟 PDF 核對原文。":
+        "{model} · {s} s. AI can make mistakes: click the sources [1] [2] … to check the original PDF.",
+    "AI 回答": "AI answer",
+    "第二階段，試用": "phase 2, trial",
+    "請 AI 根據報告回答": "Ask AI to answer from the reports",
+    "AI 只會用下面找到的原文作答，並註明出處；約需 10–40 秒。":
+        "The AI answers only from the passages found below and cites them; takes about 10–40 seconds.",
+    "AI 正在閱讀報告原文，請稍候……（第一次使用要載入模型，會較慢）":
+        "The AI is reading the report passages, please wait… (the first time is slower while the model loads)",
+    "AI 暫時未能回答，請稍後再試；下面的搜尋結果仍然可以使用。":
+        "The AI could not answer right now. Please try again later; the search results below can still be used.",
+    "AI 回答測試報告問題": "AI answer from test reports",
+    "AI 引用了不存在的出處（已刪去），請特別小心核對。": "The AI cited sources that do not exist (removed). Check carefully.",
+    "AI 的答案沒有註明出處，可能不是根據報告內容，請小心。": "The AI answer has no sources and may not be based on the reports. Be careful.",
+    "AI 沒有回覆任何內容。": "The AI returned an empty answer.",
 }

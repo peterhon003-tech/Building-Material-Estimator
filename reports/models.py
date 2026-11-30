@@ -138,3 +138,30 @@ def _delete_report_file(sender, instance, **kwargs):
 
 models.signals.post_delete.connect(_delete_report_file, sender=Report,
                                    dispatch_uid="reports_delete_file")
+
+
+class ReportQuestion(models.Model):
+    """AI 回答的紀錄：問題、答案、用了哪些原文。用來檢查答案質素（第三階段評估）。"""
+
+    created_at = models.DateTimeField(tl("時間"), auto_now_add=True, db_index=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                             related_name="+", verbose_name=tl("帳戶"))
+    question = models.CharField(tl("問題"), max_length=200)
+    filters = models.JSONField(tl("篩選"), default=dict, blank=True)
+    answer = models.TextField(tl("答案"), blank=True)
+    # [{"n": 1, "report": 3, "report_no": "R22F02-1A", "page": 6, "chunk": 57}, ...]
+    sources = models.JSONField(tl("出處"), default=list, blank=True)
+    cited = models.JSONField(tl("引用了的出處"), default=list, blank=True)
+    not_found = models.BooleanField(tl("找不到"), default=False)
+    warnings = models.TextField(tl("警告"), blank=True)
+    error = models.TextField(tl("錯誤訊息"), blank=True)
+    model = models.CharField(tl("模型"), max_length=100, blank=True)
+    seconds = models.FloatField(tl("用了多少秒"), default=0)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = tl("AI 回答紀錄")
+        verbose_name_plural = tl("AI 回答紀錄")
+
+    def __str__(self):
+        return self.question

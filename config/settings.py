@@ -150,6 +150,12 @@ FB_EMBED_MODEL = os.environ.get("FB_EMBED_MODEL", "bge-m3")
 FB_OLLAMA_TIMEOUT = int(os.environ.get("FB_OLLAMA_TIMEOUT", "120"))
 # 搜尋時最多等 Ollama 多少秒（第一次要載入模型，約幾秒）；超過就只用關鍵字搜尋
 FB_OLLAMA_QUERY_TIMEOUT = int(os.environ.get("FB_OLLAMA_QUERY_TIMEOUT", "15"))
+# AI 回答（第二階段）：本地生成模型根據搜尋到的原文寫出答案，每句註明出處
+FB_CHAT_MODEL = os.environ.get("FB_CHAT_MODEL", "qwen2.5:3b")    # 留空 = 不用 AI 回答
+FB_CHAT_TIMEOUT = int(os.environ.get("FB_CHAT_TIMEOUT", "40"))   # 秒；加上搜尋時間要比 gunicorn 的 60 秒短
+FB_CHAT_NUM_CTX = int(os.environ.get("FB_CHAT_NUM_CTX", "4096"))  # 模型一次讀多少 token（問題 + 原文 + 答案）
+FB_ANSWER_SOURCES = int(os.environ.get("FB_ANSWER_SOURCES", "6"))  # 給 AI 讀最相關的多少段原文
+FB_ANSWER_AUTO = os.environ.get("FB_ANSWER_AUTO", "0") == "1"      # 1 = 搜尋後自動產生 AI 回答
 # OCR（文字辨識）：掃描的頁面用 Tesseract 讀出文字。0 = 不做 OCR
 FB_OCR_ENABLED = os.environ.get("FB_OCR_ENABLED", "1") == "1"
 FB_OCR_LANG = os.environ.get("FB_OCR_LANG", "eng+chi_tra")     # 英文 + 繁體中文
