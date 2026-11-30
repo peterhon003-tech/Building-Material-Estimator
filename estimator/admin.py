@@ -13,7 +13,7 @@ from django.contrib.auth.models import User
 
 from . import audit
 from .i18n import tl, tr
-from .models import (ActivityLog, FireSystem, ImportBatch, LoginFailure, Material, SecurityEvent, MaterialLog, MaterialPrice, StudRule, SystemComponent,
+from .models import (ActivityLog, FireSystem, ImportBatch, LoginFailure, Material, SecurityEvent, MaterialLog, MaterialPrice, SpanRule, StudRule, SystemComponent,
                      UserProfile)
 
 PRICE_FIELDS = ["unit_price", "supplier", "effective_date", "note", "updated_by", "created_at"]
@@ -240,7 +240,7 @@ class SystemComponentInline(admin.TabularInline):
         p = self._preview(obj)
         if not p["used"]:
             return "—"
-        units = {"涵蓋量": "", "間距": " m", "損耗": "%", "牆高": " m"}
+        units = {"涵蓋量": "", "間距": " m", "損耗": "%", "牆高": " m", "跨度": " m"}
         parts = [f"{services.variable_label(k)} = {self._num(p['values'][k])}{units.get(k, '') if p['values'][k] is not None else ''}"
                  for k in p["used"]]
         return "，".join(parts)
@@ -253,7 +253,11 @@ class SystemComponentInline(admin.TabularInline):
         p = self._preview(obj)
         unit = p["material"].display_unit()
         text = tr("待定") if p["qty"] is None else f"{p['qty'].quantize(Decimal('0.0001'))} {unit}"
-        if p["part"] is not None:
+        if p["part"] is not None and obj.system.is_membrane:
+            text += tr("（跨度 {s} m）", s=self._num(p["part"].span_m))
+            if obj.method in ("RHS", "MCHANNEL", "TOPHAT"):
+                text += f" · {p['material'].code}"
+        elif p["part"] is not None:
             text += tr("（牆高 {h} m、{s} N/mm²）", h=self._num(p["part"].height_m), s=p["part"].stress)
             if obj.method in ("STUD", "TRACK"):
                 text += f" · {p['material'].code}"
@@ -275,11 +279,48 @@ class StudRuleInline(admin.TabularInline):
     extra = 0
 
 
+class SpanRuleInline(admin.TabularInline):
+    """Ceiling Membrane：測試報告的 RHS 表（每個跨度上限所需的 RHS）。"""
+    model = SpanRule
+    extra = 0
+
+
 @admin.register(FireSystem)
 class FireSystemAdmin(admin.ModelAdmin):
     list_display = ["__str__", "frr_label", "report_no", "overall_thickness_mm", "active"]
     list_filter = ["brand", "system_type", "fire_rating_hours", "active"]
-    inlines = [SystemComponentInline, StudRuleInline]
+    # 在列表直接勾選「啟用」並按「儲存」，即可在計價頁顯示或隱藏個別系統
+    list_editable = ["active"]
+    actions = ["show_systems", "hide_systems"]
+    inlines = [SystemComponentInline, StudRuleInline, SpanRuleInline]
+
+    def get_inlines(self, request, obj):
+        """Partition 才顯示 stud 表；Ceiling Membrane 才顯示 RHS 表。"""
+        if obj is not None and obj.is_partition:
+            return [SystemComponentInline, StudRuleInline]
+        if obj is not None and obj.is_membrane:
+            return [SystemComponentInline, SpanRuleInline]
+        if obj is None:                      # 新增系統：未知類型，全部顯示
+            return [SystemComponentInline, StudRuleInline, SpanRuleInline]
+        return [SystemComponentInline]
+
+    def _set_active(self, request, queryset, value, done):
+        changed = 0
+        for system in queryset:
+            if system.active != value:
+                system.active = value
+                system.save(update_fields=["active"])
+                self.log_change(request, system, [{"changed": {"fields": ["active"]}}])
+                changed += 1
+        self.message_user(request, tr(done, n=changed))
+
+    @admin.action(description=tl("在計價頁顯示選取的系統"), permissions=["change"])
+    def show_systems(self, request, queryset):
+        self._set_active(request, queryset, True, "已顯示 {n} 個系統。")
+
+    @admin.action(description=tl("在計價頁隱藏選取的系統"), permissions=["change"])
+    def hide_systems(self, request, queryset):
+        self._set_active(request, queryset, False, "已隱藏 {n} 個系統。")
 
 
 class UserProfileInline(admin.StackedInline):

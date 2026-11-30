@@ -113,9 +113,11 @@ def calculator(request):
         elif not system:
             not_available = True
 
+    # 系統管理中隱藏（停用）了全部組合的系統，不在下拉選單出現
+    shown_types = set(FireSystem.objects.filter(active=True).values_list("system_type", flat=True))
     return render(request, "estimator/calculator.html", {
         "brands": FireSystem.BRAND_CHOICES,
-        "types": FireSystem.TYPE_CHOICES,
+        "types": [(v, label) for v, label in FireSystem.TYPE_CHOICES if v in shown_types],
         "hours_choices": FireSystem.HOURS_CHOICES,
         "stress_choices": StudRule.STRESS_CHOICES,
         "selected": {"brand": brand, "system_type": system_type, "hours": hours,
@@ -123,6 +125,8 @@ def calculator(request):
         "availability": services.availability(),
         "partition_choices": services.partition_choices(),
         "partition_types": [str(t) for t in FireSystem.PARTITION_TYPES],
+        "span_choices": services.span_choices(),
+        "membrane_types": [str(t) for t in FireSystem.MEMBRANE_TYPES],
         "result": result,
         "not_available": not_available,
         "partition_error": partition_error,
@@ -163,7 +167,10 @@ def _xlsx_response(content, system, with_prices, on_date, adjusted=False, part=N
     kind = "price" if with_prices else "material"
     extra = "-adjusted" if adjusted else ""
     type_name = dict(FireSystem.TYPE_CHOICES)[system.system_type].replace(" ", "-")
-    size = f"-H{part.height_mm}-{part.stress}" if part else ""
+    if part and system.is_membrane:
+        size = f"-span{part.height_mm}"
+    else:
+        size = f"-H{part.height_mm}-{part.stress}" if part else ""
     filename = (f"{system.brand}-{type_name}-"
                 f"{system.fire_rating_hours}hr{size}-{kind}{extra}-{on_date:%Y-%m-%d}.xlsx")
     resp = HttpResponse(

@@ -17,6 +17,7 @@
     每平方米數量 qty_per_m2  組件的「每 m² 固定數量」
     損耗 wastage             組件的損耗 %（例如 10 即 10%）
     牆高 height              Partition 的牆高（m）；其他系統沒有這個變數
+    跨度 span                Ceiling Membrane 的 RHS 跨度（m）；其他系統沒有這個變數
   函數英文寫法：max(a, b)、min(a, b)
   × 和 ÷ 也接受（舊公式照用），但英文字母 x 不當作乘號。
 
@@ -36,15 +37,16 @@ VARIABLES = {
     "間距": "spacing",
     "損耗": "wastage",
     "牆高": "height",
+    "跨度": "span",
 }
-DISPLAY_ORDER = ["層數", "涵蓋量", "間距", "每平方米數量", "損耗", "牆高"]
+DISPLAY_ORDER = ["層數", "涵蓋量", "間距", "每平方米數量", "損耗", "牆高", "跨度"]
 # 簡體寫法也接受
 _ALIASES = {"每平方米数量": "每平方米數量", "涵盖量": "涵蓋量", "层数": "層數", "间距": "間距",
             "损耗": "損耗", "墙高": "牆高"}
 FUNCTIONS = {"最大": "max", "最小": "min"}
 # 英文名稱（顯示用第一個）；輸入時不分大小寫
 ENGLISH = {"層數": "layers", "涵蓋量": "coverage", "間距": "spacing", "每平方米數量": "qty_per_m2",
-           "損耗": "wastage", "牆高": "height", "最大": "max", "最小": "min"}
+           "損耗": "wastage", "牆高": "height", "跨度": "span", "最大": "max", "最小": "min"}
 _EN_INPUT = {**{v: k for k, v in ENGLISH.items()}, "qty_per_sqm": "每平方米數量"}
 _WORD = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _OPERATORS = {"+": "+", "-": "-", "*": "*", "/": "/", "×": "*", "÷": "/", "(": "(", ")": ")", ",": ",",
@@ -57,6 +59,9 @@ DEFAULT = {
     calc.STUD: "1 / 間距 / 涵蓋量 * (1 + 損耗 / 100)",
     calc.TRACK: "2 / 牆高 / 涵蓋量 * (1 + 損耗 / 100)",
     calc.ANCHOR: "2 / 間距 / 牆高 * (1 + 損耗 / 100)",
+    calc.RHS: "1 / 間距 / 涵蓋量 * (1 + 損耗 / 100)",
+    calc.MCHANNEL: "每平方米數量 / 涵蓋量 * (1 + 損耗 / 100)",
+    calc.TOPHAT: "1 / 間距 / 涵蓋量 * (1 + 損耗 / 100)",
 }
 
 
@@ -107,7 +112,7 @@ def _tokens(text):
             if name is None:
                 if _looks_like_x(raw):
                     raise FormulaError("不認識「{w}」。乘號請用 *，除號請用 /。", w=raw)
-                raise FormulaError("不認識「{w}」。可用變數：層數、涵蓋量、間距、每平方米數量、損耗、牆高。", w=raw)
+                raise FormulaError("不認識「{w}」。可用變數：層數、涵蓋量、間距、每平方米數量、損耗、牆高、跨度。", w=raw)
             out.append(("func", (name, raw)) if name in FUNCTIONS else ("var", name))
             i = word.end()
             continue
@@ -125,7 +130,7 @@ def _tokens(text):
                 and not any(s.startswith(n, j) for n in _NAMES):
             j += 1
         bad = s[i:j] or ch
-        raise FormulaError("不認識「{w}」。可用變數：層數、涵蓋量、間距、每平方米數量、損耗、牆高。", w=bad)
+        raise FormulaError("不認識「{w}」。可用變數：層數、涵蓋量、間距、每平方米數量、損耗、牆高、跨度。", w=bad)
     if not out:
         raise FormulaError("公式是空白的。")
     return out
@@ -298,7 +303,7 @@ def evaluate(text, values):
         return None
 
 
-def check(text, allow_height=True):
+def check(text, allow_height=True, allow_span=True):
     """檢查公式；沒有問題傳回 None，有問題傳回 (句子範本, 填入值)，方便翻譯。"""
     try:
         used = variables_used(text)
@@ -306,15 +311,17 @@ def check(text, allow_height=True):
         return e.template, e.kwargs
     if not allow_height and "牆高" in used:
         return "只有 Partition 系統才可以用「牆高」。", {}
+    if not allow_span and "跨度" in used:
+        return "只有 Ceiling Membrane 系統才可以用「跨度」。", {}
     sample = {k: Decimal("1.5") for k in VARIABLES}
     if evaluate(text, sample) is None:
         return "公式計算時出錯（例如除以 0），請檢查。", {}
     return None
 
 
-def validate(text, allow_height=True):
+def validate(text, allow_height=True, allow_span=True):
     """檢查公式；有問題傳回錯誤訊息（中文），沒有問題傳回 ""。"""
-    problem = check(text, allow_height)
+    problem = check(text, allow_height, allow_span)
     if not problem:
         return ""
     template, kwargs = problem

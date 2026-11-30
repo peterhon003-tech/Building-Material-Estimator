@@ -12,6 +12,8 @@ class Material(models.Model):
     CATEGORIES = [
         ("BOARD", "板"),
         ("CHANNEL", "槽鐵"),
+        ("RHS", "RHS 方通"),
+        ("TOPHAT", "頂帽槽"),
         ("ANGLE", "角鐵"),
         ("ROCKWOOL", "岩棉"),
         ("FIXING", "螺絲及螺栓"),
@@ -101,8 +103,11 @@ class FireSystem(models.Model):
     # 編號不變（舊的 1 = Enclosure 現在是 Enclosure for Ceiling；2 = Partition 現在是 Partition Promat-H），
     # 下拉選單按這個次序
     TYPE_CHOICES = [(1, "Enclosure for Ceiling"), (3, "Enclosure for Gas Pipe"),
-                    (4, "Partition Promina"), (2, "Partition Promat-H")]
+                    (4, "Partition Promina"), (2, "Partition Promat-H"),
+                    (5, "Ceiling Membrane System 1"), (6, "Ceiling Membrane System 2"),
+                    (7, "Ceiling Membrane System 3")]
     PARTITION_TYPES = (2, 4)          # 要選牆高和 stud 屈服強度
+    MEMBRANE_TYPES = (5, 6, 7)        # 要選 RHS 跨度（見 membrane.py）
     HOURS_CHOICES = [(1, tl("1 小時")), (2, tl("2 小時")), (4, tl("4 小時"))]
 
     brand = models.CharField(tl("品牌"), max_length=20, choices=BRAND_CHOICES)
@@ -136,6 +141,20 @@ class FireSystem(models.Model):
     @property
     def is_partition(self):
         return self.system_type in self.PARTITION_TYPES
+
+    @property
+    def is_membrane(self):
+        return self.system_type in self.MEMBRANE_TYPES
+
+    def span_table(self):
+        """RHS 跨度表（membrane.SpanRule 清單）。"""
+        from .membrane import SpanRule as Rule
+        return [Rule(r.max_span_mm, r.min_z_mm3, r.depth_mm, r.width_mm, r.thickness_mm)
+                for r in self.span_rules.all()]
+
+    def span_options(self):
+        """跨度選項 (mm)：RHS 表內的跨度上限。"""
+        return sorted({r.max_span_mm for r in self.span_rules.all()})
 
     def stud_table(self):
         """stud 表（partition.StudRule 清單）。"""
@@ -173,6 +192,30 @@ class StudRule(models.Model):
                f"{self.thickness_mm.normalize():f}mm ≤ {self.max_height_mm}mm"
 
 
+class SpanRule(models.Model):
+    """Ceiling Membrane 測試報告的 RHS 表：每個跨度上限所需 RHS 的最少截面模數和建議尺寸。"""
+
+    system = models.ForeignKey(FireSystem, on_delete=models.CASCADE, related_name="span_rules",
+                               verbose_name=tl("系統"))
+    max_span_mm = models.PositiveIntegerField(tl("跨度上限 (mm)"))
+    min_z_mm3 = models.PositiveIntegerField(tl("最少截面模數 Z (mm³)"), null=True, blank=True)
+    depth_mm = models.DecimalField(tl("深 (mm)"), max_digits=6, decimal_places=1)
+    width_mm = models.DecimalField(tl("闊 (mm)"), max_digits=6, decimal_places=1)
+    thickness_mm = models.DecimalField(tl("厚度 (mm)"), max_digits=4, decimal_places=2)
+
+    class Meta:
+        ordering = ["system", "max_span_mm"]
+        verbose_name = tl("RHS 表")
+        verbose_name_plural = tl("RHS 表")
+        constraints = [
+            models.UniqueConstraint(fields=["system", "max_span_mm"], name="unique_span_rule"),
+        ]
+
+    def __str__(self):
+        return f"≤ {self.max_span_mm}mm · {self.depth_mm.normalize():f}×{self.width_mm.normalize():f}×" \
+               f"{self.thickness_mm.normalize():f}mm"
+
+
 class SystemComponent(models.Model):
     METHOD_CHOICES = [
         (calc.AREA, tl("按面積")),
@@ -181,6 +224,9 @@ class SystemComponent(models.Model):
         (calc.STUD, tl("Stud（按牆高揀）")),
         (calc.TRACK, tl("頂底槽（按牆高）")),
         (calc.ANCHOR, tl("頂底槽螺栓（按牆高）")),
+        (calc.RHS, tl("RHS（按跨度揀）")),
+        (calc.MCHANNEL, tl("槽鐵（與 RHS 同高）")),
+        (calc.TOPHAT, tl("頂帽槽（按跨度揀）")),
     ]
 
     system = models.ForeignKey(
@@ -203,7 +249,8 @@ class SystemComponent(models.Model):
     formula = models.CharField(
         tl("自訂公式"), max_length=200, blank=True,
         help_text=tl("留空 = 用預設公式。計出每 m² 用量（材料單位）。可用變數：層數、涵蓋量、間距、每平方米數量、"
-                     "損耗（%）、牆高（m，只限 Partition），也可用英文 layers、coverage、spacing、qty_per_m2、wastage、height；"
+                     "損耗（%）、牆高（m，只限 Partition）、跨度（m，只限 Ceiling Membrane），"
+                     "也可用英文 layers、coverage、spacing、qty_per_m2、wastage、height、span；"
                      "可用 + - * / ^ % ( )（* 乘、/ 除、^ 次方、% 百分比，例如 3^2 = 9、10% = 0.1；空格可有可無）、"
                      "最大(a, b)、最小(a, b)（或 max、min）"),
     )
@@ -238,7 +285,8 @@ class SystemComponent(models.Model):
         if self.formula.strip():
             system = getattr(self, "system", None) if self.system_id else None
             allow_height = system.is_partition if system else True
-            problem = check(self.formula, allow_height=allow_height)
+            allow_span = system.is_membrane if system else True
+            problem = check(self.formula, allow_height=allow_height, allow_span=allow_span)
             if problem:
                 template, kwargs = problem
                 raise ValidationError({"formula": tr(template, **kwargs)})

@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from . import calc, formula, partition
+from . import calc, formula, membrane, partition
 from .i18n import EN_CODE, current_language, tr
 from .models import FireSystem, Material
 
@@ -21,11 +21,46 @@ class PartitionInput:
         return tr("牆高 {h} m · {s} N/mm²", h=f"{self.height_m.normalize():f}", s=self.stress)
 
 
+@dataclass
+class SpanInput:
+    """Ceiling Membrane 的 RHS 跨度。
+
+    沿用 Partition「牆高」的位置儲存（網址參數 height、計價紀錄、報價），所以不用另加欄位。
+    """
+    height_mm: int                      # 跨度 (mm)
+    stress: None = None
+
+    @property
+    def span_mm(self):
+        return self.height_mm
+
+    @property
+    def span_m(self):
+        return Decimal(self.height_mm) / Decimal(1000)
+
+    def label(self):
+        return tr("跨度 {s} m", s=f"{self.span_m.normalize():f}")
+
+
+def parse_span(system, span):
+    """讀取並檢查 Ceiling Membrane 的跨度。傳回 (SpanInput 或 None, 錯誤訊息)。"""
+    try:
+        span = int(span)
+    except (TypeError, ValueError):
+        return None, tr("請選擇跨度。")
+    if span not in system.span_options():
+        return None, tr("跨度不在這個系統的選項內，請重新選擇。")
+    return SpanInput(span), ""
+
+
 def parse_partition(system, height, stress):
     """讀取並檢查牆高和屈服強度（來自網址或網頁送來的資料）。
 
     傳回 (PartitionInput 或 None, 錯誤訊息)。不是 Partition 系統 → (None, "")。
+    Ceiling Membrane：height 是 RHS 跨度，傳回 (SpanInput 或 None, 錯誤訊息)。
     """
+    if system is not None and system.is_membrane:
+        return parse_span(system, height)
     if system is None or not system.is_partition:
         return None, ""
     try:
@@ -55,6 +90,16 @@ def partition_choices():
             .prefetch_related("stud_rules"):
         data.setdefault(s.brand, {}).setdefault(str(s.system_type), {})[str(s.fire_rating_hours)] = {
             str(v): s.height_options(v) for v, _ in partition.STRESS_CHOICES}
+    return data
+
+
+def span_choices():
+    """{brand: {system_type: {hours: [跨度 mm, ...]}}}，供計價頁的跨度選單使用。"""
+    data = {}
+    for s in FireSystem.objects.filter(active=True, system_type__in=FireSystem.MEMBRANE_TYPES) \
+            .prefetch_related("span_rules"):
+        data.setdefault(s.brand, {}).setdefault(str(s.system_type), {})[str(s.fire_rating_hours)] = \
+            s.span_options()
     return data
 
 
@@ -108,6 +153,7 @@ class Result:
     adjusted: bool = False               # 是否由用戶臨時調整（未儲存）
     partition: "PartitionInput | None" = None   # Partition 的牆高和屈服強度
     stud: str = ""                       # Partition：揀選的 stud（顯示用）
+    rhs: str = ""                        # Ceiling Membrane：揀選的 RHS（顯示用）
 
     @property
     def label(self):
@@ -139,6 +185,12 @@ def _basis(c, coverage, unit, ctx=None):
     cov = f"{coverage.normalize():f}"
     if c.formula.strip():
         return _custom_basis(c, coverage, ctx)
+    if c.method in (calc.RHS, calc.TOPHAT):
+        return tr("1 ÷ {s} m × {w} ÷ {cov} m/{unit}", s=_num(_box_spacing(c)), w=w, cov=cov, unit=unit)
+    if c.method == calc.MCHANNEL:
+        if c.fixed_qty_per_sqm is None:
+            return tr("每 m² 數量待定")
+        return tr("{q} m/m² × {w} ÷ {cov} m/{unit}", q=_num(c.fixed_qty_per_sqm), w=w, cov=cov, unit=unit)
     if c.method in calc.HEIGHT_METHODS:
         return _height_basis(c, coverage, unit, ctx, w, cov)
     if c.method == calc.AREA:
@@ -200,12 +252,64 @@ def _stud_spacing(c):
     return c.spacing_m or Decimal("0.610")
 
 
+@dataclass
+class _SpanCtx:
+    """Ceiling Membrane 計算時共用的資料。"""
+    part: "SpanInput | None"
+    rule: object = None                 # membrane.SpanRule；跨度超出 RHS 表時 None
+    picks: dict = field(default_factory=dict)    # (計算方式, 組件材料 id) → 揀選的材料或 None
+
+
+def _span_ctx(system, part):
+    if not system.is_membrane:
+        return None
+    ctx = _SpanCtx(part=part)
+    if part is not None:
+        ctx.rule = membrane.rule_for(system.span_table(), part.span_mm)
+    return ctx
+
+
+def _box_spacing(c):
+    return c.spacing_m or membrane.DEFAULT_SPACING
+
+
+def _span_pick(c, ctx):
+    """按跨度揀 RHS、同高槽鐵或頂帽槽（與組件材料同一類別、已啟用）；沒有合用的傳回 None。"""
+    if ctx.rule is None:
+        return None
+    key = (c.method, c.material_id)
+    if key not in ctx.picks:
+        pool = list(Material.objects.filter(active=True, category=c.material.category).order_by("code"))
+        if c.method == calc.RHS:
+            picked = membrane.pick_rhs(ctx.rule, pool)
+        elif c.method == calc.MCHANNEL:
+            picked = membrane.pick_channel(ctx.rule.depth, partition.parse_channel(c.material.spec), pool)
+        else:
+            base = membrane.parse_box(c.material.spec)
+            picked = membrane.pick_tophat(ctx.rule, base.thickness if base else None, pool)
+        ctx.picks[key] = picked
+    return ctx.picks[key]
+
+
+def _span_missing(c, ctx):
+    """已選跨度，但按跨度揀的材料找不到（或跨度超出表）→ 不可以用配方的預設材料計。"""
+    return (c.method in calc.SPAN_METHODS and isinstance(ctx, _SpanCtx) and ctx.part is not None
+            and _span_pick(c, ctx) is None)
+
+
 def _formula_values(c, m, ctx, w=None):
     """公式變數的數值（中文名稱）。沒有的變數為 None（用到就變成待定）。w：代替組件的損耗 %。"""
-    height = ctx.part.height_m if ctx is not None and ctx.part is not None else None
-    spacing = _stud_spacing(c) if c.method == calc.STUD else c.spacing_m
+    height = ctx.part.height_m if isinstance(ctx, _HeightCtx) and ctx.part is not None else None
+    span = ctx.part.span_m if isinstance(ctx, _SpanCtx) and ctx.part is not None else None
+    if c.method == calc.STUD:
+        spacing = _stud_spacing(c)
+    elif c.method in (calc.RHS, calc.TOPHAT):
+        spacing = _box_spacing(c)
+    else:
+        spacing = c.spacing_m
     return {"層數": c.layers or 1, "涵蓋量": m.coverage or None, "間距": spacing,
-            "每平方米數量": c.fixed_qty_per_sqm, "損耗": (c.wastage_pct or 0) if w is None else w, "牆高": height}
+            "每平方米數量": c.fixed_qty_per_sqm, "損耗": (c.wastage_pct or 0) if w is None else w,
+            "牆高": height, "跨度": span}
 
 
 def _qty(c, m, ctx, w=None):
@@ -216,10 +320,19 @@ def _qty(c, m, ctx, w=None):
             return formula.evaluate(c.formula, _formula_values(c, m, ctx, w))
         except formula.FormulaError:
             return None
+    if c.method in calc.SPAN_METHODS:
+        if ctx is None or ctx.part is None:
+            return None
+        if c.method == calc.MCHANNEL:           # 每 m² 米數 ÷ 每支長度
+            if c.fixed_qty_per_sqm is None or not m.coverage:
+                return None
+            factor = Decimal("1") + Decimal(w or 0) / Decimal("100")
+            return Decimal(c.fixed_qty_per_sqm) * factor / Decimal(m.coverage)
+        return calc.qty_per_sqm(calc.SPACING, m.coverage, spacing_m=_box_spacing(c), wastage_pct=w)
     if c.method not in calc.HEIGHT_METHODS:
         return calc.qty_per_sqm(c.method, m.coverage, layers=c.layers, spacing_m=c.spacing_m,
                                 fixed_qty=c.fixed_qty_per_sqm, wastage_pct=w)
-    if ctx is None or ctx.part is None:
+    if not isinstance(ctx, _HeightCtx) or ctx.part is None:
         return None
     if c.method == calc.STUD:
         return calc.qty_per_sqm(calc.SPACING, m.coverage, spacing_m=_stud_spacing(c), wastage_pct=w)
@@ -240,10 +353,14 @@ def formula_preview(c, ctx_cache=None):
         heights = system.height_options(partition.DEFAULT_STRESS)
         if heights:
             part = PartitionInput(heights[0], partition.DEFAULT_STRESS)
+    elif system.is_membrane:
+        spans = system.span_options()
+        if spans:
+            part = SpanInput(spans[0])
     if ctx_cache is not None and system.pk in ctx_cache:
         ctx = ctx_cache[system.pk]
     else:
-        ctx = _height_ctx(system, part)
+        ctx = _height_ctx(system, part) or _span_ctx(system, part)
         if ctx_cache is not None:
             ctx_cache[system.pk] = ctx
     m = _material_for(c, ctx)
@@ -252,7 +369,9 @@ def formula_preview(c, ctx_cache=None):
     except formula.FormulaError:
         used = []
     qty = _qty(c, m, ctx)
-    if c.method in (calc.STUD, calc.TRACK) and ctx is not None and ctx.choice is None:
+    if c.method in (calc.STUD, calc.TRACK) and isinstance(ctx, _HeightCtx) and ctx.choice is None:
+        qty = None
+    if _span_missing(c, ctx):
         qty = None
     return {"material": m, "values": _formula_values(c, m, ctx), "used": used, "qty": qty, "part": part}
 
@@ -291,7 +410,7 @@ def _custom_basis(c, coverage, ctx):
 
 
 def _height_basis(c, coverage, unit, ctx, w, cov):
-    h = _num(ctx.part.height_m) if ctx and ctx.part else "?"
+    h = _num(ctx.part.height_m) if isinstance(ctx, _HeightCtx) and ctx.part else "?"
     if c.method == calc.STUD:
         return tr("1 ÷ {s} m × {w} ÷ {cov} m/{unit}", s=_num(_stud_spacing(c)), w=w, cov=cov, unit=unit)
     if c.method == calc.TRACK:
@@ -301,15 +420,39 @@ def _height_basis(c, coverage, unit, ctx, w, cov):
 
 
 def _material_for(c, ctx):
-    """Stud 和頂底槽用揀選的槽鐵；其他用配方設定的材料。"""
-    if c.method in (calc.STUD, calc.TRACK) and ctx is not None and ctx.choice is not None:
+    """Stud 和頂底槽用揀選的槽鐵；Ceiling Membrane 的 RHS、同高槽鐵和頂帽槽按跨度揀；其他用配方設定的材料。"""
+    if c.method in (calc.STUD, calc.TRACK) and isinstance(ctx, _HeightCtx) and ctx.choice is not None:
         return ctx.choice.material
+    if c.method in calc.SPAN_METHODS and isinstance(ctx, _SpanCtx) and ctx.part is not None:
+        return _span_pick(c, ctx) or c.material
     return c.material
+
+
+def _span_note(c, ctx):
+    """Ceiling Membrane 行的額外備註：揀選依據，或找不到合用材料的原因。"""
+    if c.method not in calc.SPAN_METHODS or not isinstance(ctx, _SpanCtx) or ctx.part is None:
+        return ""
+    r = ctx.rule
+    if r is None:
+        return tr("報告的 RHS 表沒有這個跨度")
+    found = _span_pick(c, ctx) is not None
+    if c.method == calc.RHS:
+        if found:
+            return tr("報告 RHS 表：跨度 ≤ {span} mm 最少 {spec}", span=r.max_span_mm, spec=r.label())
+        return tr("材料表沒有合用的 RHS，報告最少要：{spec}", spec=r.label())
+    if c.method == calc.MCHANNEL:
+        need = tr("web ≥ {d}mm（與 RHS 同高）", d=_num(r.depth))
+        return need if found else tr("材料表沒有合用的槽鐵，報告要：{need}", need=need)
+    need = tr("深 ≥ {d}mm、闊 ≥ {w}mm（與 RHS 相同）", d=_num(r.depth), w=_num(r.width))
+    return need if found else tr("材料表沒有合用的頂帽槽，報告要：{need}", need=need)
+
+
+_MISSING_TEXT = {calc.RHS: "未有合用的 RHS", calc.MCHANNEL: "未有合用的槽鐵", calc.TOPHAT: "未有合用的頂帽槽"}
 
 
 def _height_note(c, ctx):
     """Partition 行的額外備註：揀選依據，或找不到合用 stud 的原因。"""
-    if c.method not in (calc.STUD, calc.TRACK) or ctx is None or ctx.part is None:
+    if c.method not in (calc.STUD, calc.TRACK) or not isinstance(ctx, _HeightCtx) or ctx.part is None:
         return ""
     if ctx.choice is not None:
         r = ctx.choice.rule
@@ -333,8 +476,8 @@ def calculate(system, on_date=None, include_prices=True, area=None, with_options
     on_date = on_date or date.today()
     result = Result(system=system, on_date=on_date, include_prices=include_prices, area=area, partition=part)
     price_of = _price_lookup(on_date, include_prices)
-    ctx = _height_ctx(system, part)
-    if ctx is not None and ctx.choice is not None:
+    ctx = _height_ctx(system, part) or _span_ctx(system, part)
+    if isinstance(ctx, _HeightCtx) and ctx.choice is not None:
         result.stud = ctx.choice.material.display_name()
     by_category = {}
     if with_options:
@@ -344,18 +487,29 @@ def calculate(system, on_date=None, include_prices=True, area=None, with_options
     for c in system.components.select_related("material").all():
         m = _material_for(c, ctx)
         qty = _qty(c, m, ctx)
-        no_stud = c.method in (calc.STUD, calc.TRACK) and ctx is not None and ctx.choice is None
+        no_stud = c.method in (calc.STUD, calc.TRACK) and isinstance(ctx, _HeightCtx) and ctx.choice is None
+        no_span = _span_missing(c, ctx)
+        if no_span:
+            missing_text = tr(_MISSING_TEXT[c.method])
+        elif no_stud:
+            missing_text = tr("未有合用的槽鐵")
+        else:
+            missing_text = ""
+        no_stud = no_stud or no_span
         if no_stud:
-            qty = None                      # 沒有合用 stud：不可以用配方的預設槽鐵計
+            qty = None                      # 沒有合用 stud / RHS 等：不可以用配方的預設材料計
+        if c.method == calc.RHS and not no_stud and not result.rhs and isinstance(ctx, _SpanCtx) \
+                and ctx.part is not None:
+            result.rhs = m.display_name()
         w0, slope = (None, None) if no_stud else _wastage_line(c, m, ctx)
         price = None if no_stud else price_of(m)
         unit_price = price.unit_price if price else None
         unit = m.display_unit()
-        note = "；".join(x for x in (c.display_note(), _height_note(c, ctx)) if x)
+        note = "；".join(x for x in (c.display_note(), _height_note(c, ctx), _span_note(c, ctx)) if x)
         result.lines.append(Line(
             item_no=c.item_no,
             description=c.display_description(),
-            material=tr("未有合用的槽鐵") if no_stud else m.display_name(),
+            material=missing_text if no_stud else m.display_name(),
             category=str(m.get_category_display()),
             unit=unit,
             method=str(c.get_method_display()) + (tr("（自訂公式）") if c.formula.strip() else ""),

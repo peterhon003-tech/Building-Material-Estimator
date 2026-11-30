@@ -9,8 +9,11 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from estimator.audit import log_created
-from estimator.models import FireSystem, Material, MaterialLog, MaterialPrice, StudRule, SystemComponent
+from estimator.models import (FireSystem, Material, MaterialLog, MaterialPrice, SpanRule, StudRule,
+                              SystemComponent)
 from estimator.seed import COMPONENTS_EN, DRAWING, MATERIALS, MATERIALS_EN, NOTES_EN, SYSTEMS, UNITS_EN
+from estimator.seed_membrane import MATERIALS as MEMBRANE_MATERIALS, MEMBRANES
+from estimator.seed_membrane import required_codes as membrane_codes
 from estimator.seed_partition import PARTITIONS, required_codes
 
 ESTIMATOR_GROUP = "估價員"
@@ -62,6 +65,51 @@ class Command(BaseCommand):
             created_n += 1
         return created_n
 
+    def _seed_membranes(self, verbosity=1):
+        """Ceiling Membrane：先建立未有的材料（不設價錢），再建立未有的系統。已有的一律不覆蓋。"""
+        new_m = 0
+        for code, name, spec, cat, unit, coverage, name_en, spec_en in MEMBRANE_MATERIALS:
+            m, created = Material.objects.get_or_create(
+                code=code,
+                defaults={"name": name, "spec": spec, "category": cat, "unit": unit,
+                          "coverage": Decimal(coverage), "name_en": name_en, "spec_en": spec_en},
+            )
+            if created:
+                log_created(m, None, MaterialLog.SYSTEM, note="seed_data（Ceiling Membrane）")
+                new_m += 1
+        new_s = 0
+        for spec in MEMBRANES:
+            if FireSystem.objects.filter(brand=spec["brand"], system_type=spec["system_type"],
+                                         fire_rating_hours=spec["fire_rating_hours"]).exists():
+                continue
+            codes = membrane_codes(spec)
+            found = {m.code: m for m in Material.objects.filter(code__in=codes)}
+            missing = [c for c in codes if c not in found]
+            if missing:
+                if verbosity > 0:
+                    label = dict(FireSystem.TYPE_CHOICES)[spec["system_type"]]
+                    self.stdout.write(self.style.WARNING(
+                        f"未建立 {label}：缺少材料 {', '.join(missing)}（匯入後重新啟動即會建立）"))
+                continue
+            system = FireSystem.objects.create(
+                brand=spec["brand"], system_type=spec["system_type"],
+                fire_rating_hours=spec["fire_rating_hours"], frr_label=spec["frr_label"],
+                report_no=spec["report_no"], drawing_ref=spec["drawing_ref"], notes=spec["notes"],
+            )
+            for span, z, d, w, t in spec["rules"]:
+                SpanRule.objects.create(system=system, max_span_mm=span, min_z_mm3=z, depth_mm=Decimal(d),
+                                        width_mm=Decimal(w), thickness_mm=Decimal(t))
+            for item, desc, desc_en, mcode, method, layers, spacing, fixed, waste, note, note_en, formula \
+                    in spec["components"]:
+                SystemComponent.objects.create(
+                    system=system, item_no=item, description=desc, description_en=desc_en,
+                    material=found[mcode], method=method, layers=layers, spacing_m=_dec(spacing),
+                    fixed_qty_per_sqm=_dec(fixed), wastage_pct=Decimal(waste), note=note, note_en=note_en,
+                    formula=formula,
+                )
+            new_s += 1
+        return new_m, new_s
+
     @transaction.atomic
     def handle(self, *args, **options):
         materials = {}
@@ -104,6 +152,9 @@ class Command(BaseCommand):
                 )
 
         new_s += self._seed_partitions(options.get("verbosity", 1))
+        cm_m, cm_s = self._seed_membranes(options.get("verbosity", 1))
+        new_m += cm_m
+        new_s += cm_s
 
         # 英文名稱：只填空白的欄位，不覆蓋管理員已修改的內容
         new_en = 0

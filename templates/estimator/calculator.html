@@ -10,13 +10,13 @@
     <label>{% t "1. 品牌" %}
       <select name="brand" id="brand" required>
         <option value="">{% t "請選擇" %}</option>
-        {% for v, label in brands %}<option value="{{ v }}" {% if selected.brand == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        {% for v, label in brands %}<option value="{{ v }}" data-label="{{ label }}" {% if selected.brand == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </label>
     <label>{% t "2. 系統" %}
       <select name="system_type" id="system_type" required>
         <option value="">{% t "請選擇" %}</option>
-        {% for v, label in types %}<option value="{{ v }}" {% if selected.system_type == v|stringformat:"s" %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        {% for v, label in types %}<option value="{{ v }}" data-label="{{ label }}" {% if selected.system_type == v|stringformat:"s" %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </label>
     <label>{% t "3. 耐火時間" %}
@@ -30,7 +30,7 @@
         {% for v, label in stress_choices %}<option value="{{ v }}" {% if selected.stress == v|stringformat:"s" %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </label>
-    <label class="partition-only" hidden>{% t "牆高" %}
+    <label class="dimension-only" hidden><span id="height-label" data-wall="{% t "牆高" %}" data-span="{% t "RHS 跨度" %}">{% t "牆高" %}</span>
       <select name="height" id="height" data-selected="{{ selected.height }}">
         <option value="">{% t "請選擇" %}</option>
       </select>
@@ -78,7 +78,7 @@
   <p class="muted" style="margin:0">
     F.R.R. {{ result.system.frr_label }} · {% t "測試報告" %} {{ result.system.report_no }} ·
     {% if result.system.overall_thickness_mm %}{% t "系統總厚度" %} {{ result.system.overall_thickness_mm }}mm ·{% endif %}
-    {% if result.partition %}<strong>Stud：{% if result.stud %}{{ result.stud }}{% else %}{% t "材料表沒有合用的槽鐵" %}{% endif %}</strong> ·{% endif %}
+    {% if result.partition and result.system.is_membrane %}<strong>RHS：{% if result.rhs %}{{ result.rhs }}{% else %}{% t "材料表沒有合用的 RHS" %}{% endif %}</strong> ·{% elif result.partition %}<strong>Stud：{% if result.stud %}{{ result.stud }}{% else %}{% t "材料表沒有合用的槽鐵" %}{% endif %}</strong> ·{% endif %}
     {% if can_see_price %}{% t "價錢日期" %} {{ result.on_date|date:"Y-m-d" }}{% endif %}
     {% if result.area %} · <strong>{% t "總面積" %} {{ result.area|floatformat:2 }} m²</strong>{% endif %}<br>
     {% t "圖則：" %}{{ result.system.drawing_ref }}
@@ -183,6 +183,8 @@
 {{ availability|json_script:"availability" }}
 {{ partition_choices|json_script:"partition-choices" }}
 {{ partition_types|json_script:"partition-types" }}
+{{ span_choices|json_script:"span-choices" }}
+{{ membrane_types|json_script:"membrane-types" }}
 <script>
 (function () {
   const avail = JSON.parse(document.getElementById("availability").textContent);
@@ -193,18 +195,28 @@
   // Partition：牆高選項按品牌、系統、耐火時間和屈服強度
   const pchoices = JSON.parse(document.getElementById("partition-choices").textContent);
   const ptypes = JSON.parse(document.getElementById("partition-types").textContent);
+  // Ceiling Membrane：同一個選單改為 RHS 跨度（沿用網址參數 height）
+  const schoices = JSON.parse(document.getElementById("span-choices").textContent);
+  const mtypes = JSON.parse(document.getElementById("membrane-types").textContent);
   const stress = document.getElementById("stress");
   const height = document.getElementById("height");
+  const heightLabel = document.getElementById("height-label");
   let wantHeight = height.dataset.selected;
 
   function refreshPartition() {
     const isPart = ptypes.includes(type.value);
+    const isSpan = mtypes.includes(type.value);
     document.querySelectorAll(".partition-only").forEach(function (el) { el.hidden = !isPart; });
-    stress.disabled = height.disabled = !isPart;      // 不是 Partition 時不送出
-    height.required = isPart;
+    document.querySelectorAll(".dimension-only").forEach(function (el) { el.hidden = !(isPart || isSpan); });
+    heightLabel.textContent = isSpan ? heightLabel.dataset.span : heightLabel.dataset.wall;
+    stress.disabled = !isPart;                         // 不是 Partition 時不送出
+    height.disabled = !(isPart || isSpan);
+    height.required = isPart || isSpan;
     const keep = height.value || wantHeight;
     while (height.options.length > 1) height.remove(1);
-    const list = ((((pchoices[brand.value] || {})[type.value] || {})[hours.value] || {})[stress.value]) || [];
+    const list = isSpan
+      ? (((schoices[brand.value] || {})[type.value] || {})[hours.value] || [])
+      : ((((pchoices[brand.value] || {})[type.value] || {})[hours.value] || {})[stress.value]) || [];
     for (const mm of list) {
       const o = document.createElement("option");
       o.value = String(mm);
@@ -215,23 +227,51 @@
     wantHeight = "";
   }
 
+  const PICK = "{% filter escapejs %}{% t "請選擇" %}{% endfilter %}";
+  const NEED_BRAND = "{% filter escapejs %}{% t "請先選擇品牌" %}{% endfilter %}";
+  const NEED_TYPE = "{% filter escapejs %}{% t "請先選擇系統" %}{% endfilter %}";
+
+  // 按次序選擇：品牌 → 系統 → 耐火時間。未選前一項，下一項不能選；只有一個選項時自動選擇。
   function refresh() {
+    // 品牌：沒有任何系統的品牌標示「尚未提供」；只有一個品牌有系統就自動選擇
+    const brandsWithData = Object.keys(avail).filter(function (b) { return Object.keys(avail[b]).length > 0; });
+    for (const opt of brand.options) {
+      if (!opt.value) continue;
+      const ok = brandsWithData.includes(opt.value);
+      opt.disabled = !ok;
+      opt.textContent = opt.dataset.label + (ok ? "" : NA);
+      if (!ok && opt.selected) brand.value = "";
+    }
+    if (!brand.value && brandsWithData.length === 1) brand.value = brandsWithData[0];
+
+    // 系統：未選品牌前鎖住；只列出這個品牌有的系統
     const byType = avail[brand.value] || {};
+    type.disabled = !brand.value;
+    type.options[0].textContent = brand.value ? PICK : NEED_BRAND;
     for (const opt of type.options) {
       if (!opt.value) continue;
-      const ok = !brand.value || (byType[opt.value] || []).length > 0;
+      const ok = (byType[opt.value] || []).length > 0;
       opt.disabled = !ok;
-      opt.textContent = opt.textContent.replace(NA, "") + (ok ? "" : NA);
+      opt.textContent = opt.dataset.label + (ok ? "" : NA);
       if (!ok && opt.selected) type.value = "";
     }
+    if (!brand.value) type.value = "";
+    const typesWithData = Object.keys(byType).filter(function (t) { return byType[t].length > 0; });
+    if (brand.value && !type.value && typesWithData.length === 1) type.value = typesWithData[0];
+
+    // 耐火時間：未選系統前鎖住；只有一個耐火時間就自動選擇
     const list = (byType[type.value] || []).map(String);
+    hours.disabled = !type.value;
+    hours.options[0].textContent = type.value ? PICK : NEED_TYPE;
     for (const opt of hours.options) {
       if (!opt.value) continue;
-      const ok = !brand.value || !type.value || list.includes(opt.value);
+      const ok = list.includes(opt.value);
       opt.disabled = !ok;
       opt.textContent = opt.dataset.label + (ok ? "" : NA);
       if (!ok && opt.selected) hours.value = "";
     }
+    if (!type.value) hours.value = "";
+    if (type.value && !hours.value && list.length === 1) hours.value = list[0];
   }
   {% if price_allowed %}
   // 已有結果時，切換顯示選項即時重新計算
@@ -243,7 +283,7 @@
   {% endif %}
   brand.addEventListener("change", function () { refresh(); refreshPartition(); });
   type.addEventListener("change", function () { refresh(); refreshPartition(); });
-  hours.addEventListener("change", refreshPartition);
+  hours.addEventListener("change", function () { refresh(); refreshPartition(); });
   stress.addEventListener("change", refreshPartition);
   refresh();
   refreshPartition();

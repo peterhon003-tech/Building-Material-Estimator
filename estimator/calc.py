@@ -15,6 +15,11 @@ STUD = "STUD"        # stud：按 stud 表揀槽鐵，每 m² = 1 ÷ 間距 ÷ �
 TRACK = "TRACK"      # 頂底槽：用和 stud 相同的槽鐵，每 m² = 2 ÷ 牆高 ÷ 每支長度
 ANCHOR = "ANCHOR"    # 頂底槽的膨脹螺栓：每 m² = 2 ÷ 間距 ÷ 牆高
 HEIGHT_METHODS = {STUD, TRACK, ANCHOR}
+# Ceiling Membrane（按 RHS 跨度揀材料，見 membrane.py）
+RHS = "RHS"            # RHS 方通：按跨度表揀，每 m² = 1 ÷ 間距 ÷ 每支長度
+MCHANNEL = "MCHANNEL"  # 與 RHS 同高的槽鐵：每 m² = 每 m² 米數 ÷ 每支長度
+TOPHAT = "TOPHAT"      # 蓋在 RHS 上的頂帽槽（深、闊與 RHS 相同）：每 m² = 1 ÷ 間距 ÷ 每支長度
+SPAN_METHODS = {RHS, MCHANNEL, TOPHAT}
 
 CENT = Decimal("0.01")
 QTY_PLACES = Decimal("0.0001")

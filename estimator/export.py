@@ -20,10 +20,15 @@ def _no_translate(text, **kwargs):
 
 
 def _partition_info(result, t):
-    """Partition：牆高、屈服強度、揀選的 stud。"""
+    """Partition：牆高、屈服強度、揀選的 stud；Ceiling Membrane：跨度、揀選的 RHS。"""
     part = getattr(result, "partition", None)
     if not part:
         return []
+    if result.system.is_membrane:
+        rows = [(t("RHS 跨度"), f"{part.height_mm} mm")]
+        if not getattr(result, "adjusted", False):
+            rows.append(("RHS", getattr(result, "rhs", "") or t("材料表沒有合用的 RHS")))
+        return rows
     rows = [(t("牆高"), f"{part.height_mm} mm"), (t("Stud 屈服強度"), f"{part.stress} N/mm²")]
     if not getattr(result, "adjusted", False):        # 調整後的 stud 以明細為準
         rows.append((t("Stud"), getattr(result, "stud", "") or t("材料表沒有合用的槽鐵")))
