@@ -135,12 +135,15 @@ STORAGES = {
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# 自動計價紀錄：開關及保留日數
-FB_CALC_HISTORY_ENABLED = True
-FB_CALC_HISTORY_DAYS = 180
+# ---------- 功能開關：寫在 .env，改完執行 docker compose up -d（不用改程式碼）----------
+# 1 = 開啟（不寫就是開啟），0 = 停用。停用只是隱藏選單和按鈕、網址顯示 404，數據全部保留。
 
-# 報價（quotes app）：False = 停用（隱藏選單和按鈕，網址顯示 404），數據保留
-FB_QUOTES_ENABLED = True
+# 自動計價紀錄：.env 寫 FB_CALC_HISTORY_ENABLED=0 停用；FB_CALC_HISTORY_DAYS=保留日數
+FB_CALC_HISTORY_ENABLED = os.environ.get("FB_CALC_HISTORY_ENABLED", "1") == "1"
+FB_CALC_HISTORY_DAYS = int(os.environ.get("FB_CALC_HISTORY_DAYS", "180"))
+
+# 報價（quotes app）：.env 寫 FB_QUOTES_ENABLED=0 停用
+FB_QUOTES_ENABLED = os.environ.get("FB_QUOTES_ENABLED", "1") == "1"
 
 # 測試報告庫（reports app）
 # 開關：.env 寫 FB_REPORTS_ENABLED=0 = 隱藏整個測試報告功能（選單、AI 對話、查看報告連結），數據保留

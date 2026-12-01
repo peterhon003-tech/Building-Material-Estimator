@@ -6,8 +6,8 @@ from estimator.i18n import tl
 class HistoryConfig(AppConfig):
     """自動計價紀錄（附加功能）。
 
-    - 開關：settings.FB_CALC_HISTORY_ENABLED
-    - 保留日數：settings.FB_CALC_HISTORY_DAYS（預設 180）
+    - 開關：.env 的 FB_CALC_HISTORY_ENABLED（0 = 停用，預設 1）
+    - 保留日數：.env 的 FB_CALC_HISTORY_DAYS（預設 180）
     - 移除方法見 README「計價紀錄」一節
     """
     default_auto_field = "django.db.models.BigAutoField"
