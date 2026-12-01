@@ -1262,3 +1262,62 @@ class ChatViewTests(ReportTestData, TestCase):
             data = self.client.post(reverse("report_chat_send"), {"message": "<b>hi</b>"}).json()
         self.assertNotIn("<img src=x", data["html"])
         self.assertNotIn("<b>hi</b>", data["html"])
+
+
+@override_settings(FB_DEFAULT_LANGUAGE="zh-hant", FB_REPORTS_ENABLED=False, FB_CHAT_MODEL="qwen2.5:3b")
+class ReportSwitchTests(ReportTestData, TestCase):
+    """FB_REPORTS_ENABLED = 0：隱藏選單、AI 對話和「查看報告」連結，網址 404，數據保留。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_data", verbosity=0)
+        cls.estimator = User.objects.create_user("sw_est", password=PW)
+        cls.estimator.groups.add(Group.objects.get(name="估價員"))
+        cls.manager = User.objects.create_user("sw_mgr", password=PW)
+        cls.manager.groups.add(Group.objects.get(name="報告管理員"))
+
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report()
+
+    def test_pages_are_hidden(self):
+        self.client.login(username="sw_mgr", password=PW)
+        for url in [reverse("report_search"), reverse("report_upload"), reverse("report_chat_new"),
+                    reverse("report_pdf", args=[self.report.pk])]:
+            self.assertEqual(self.client.get(url).status_code, 404, url)
+        self.assertEqual(self.client.post(reverse("report_answer"), {"q": "x"}).status_code, 404)
+        self.assertEqual(self.client.post(reverse("report_chat_send"), {"message": "x"}).status_code, 404)
+
+    def test_menu_and_calculator_link_are_hidden(self):
+        from estimator.models import FireSystem
+        FireSystem.objects.filter(brand="PROMAT", system_type=3, fire_rating_hours=2).update(
+            report_no="R23D34-1A System 2")
+        self.client.login(username="sw_est", password=PW)
+        response = self.client.get(reverse("calculator"), {"brand": "PROMAT", "system_type": "3", "hours": "2"})
+        self.assertNotContains(response, 'href="/reports/"')
+        self.assertNotContains(response, "查看報告")
+
+    def test_data_kept_and_can_switch_back(self):
+        self.client.login(username="sw_est", password=PW)
+        self.assertTrue(Report.objects.filter(pk=self.report.pk).exists())
+        with self.settings(FB_REPORTS_ENABLED=True):
+            response = self.client.get(reverse("report_search"))
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, 'href="/reports/"')
+            pdf = self.client.get(reverse("report_pdf", args=[self.report.pk]))
+            self.assertEqual(pdf.status_code, 200)
+
+    def test_worker_pauses(self):
+        out = io.StringIO()
+
+        class Stop(Exception):
+            pass
+
+        with mock.patch("reports.management.commands.process_reports.time.sleep", side_effect=Stop), \
+                mock.patch("reports.management.commands.process_reports.claim_next_report") as spy:
+            with self.assertRaises(Stop):
+                call_command("process_reports", "--loop", stdout=out)
+        self.assertIn("暫停處理", out.getvalue())
+        spy.assert_not_called()
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.status, Report.PENDING)

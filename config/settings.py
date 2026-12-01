@@ -70,6 +70,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "history.context_processors.history_nav",   # 計價紀錄選單（可移除）
                 "quotes.context_processors.quotes_nav",     # 報價選單和「另存為報價」（可移除）
+                "reports.context_processors.reports_nav",   # 測試報告選單（可移除）
             ],
         },
     },
@@ -142,6 +143,8 @@ FB_CALC_HISTORY_DAYS = 180
 FB_QUOTES_ENABLED = True
 
 # 測試報告庫（reports app）
+# 開關：.env 寫 FB_REPORTS_ENABLED=0 = 隱藏整個測試報告功能（選單、AI 對話、查看報告連結），數據保留
+FB_REPORTS_ENABLED = os.environ.get("FB_REPORTS_ENABLED", "1") == "1"
 # 報告 PDF 存放處：不公開，只可經要登入的下載頁面取得（Docker 內是 private_data volume）
 FB_PRIVATE_DIR = Path(os.environ.get("FB_PRIVATE_DIR", BASE_DIR / "private"))
 # Ollama（在 Windows 用 NVIDIA 顯示卡運行）：計算向量

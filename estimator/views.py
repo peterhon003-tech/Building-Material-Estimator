@@ -215,6 +215,9 @@ def _report_links(request, result):
     if result is None or not django_apps.is_installed("reports") \
             or not request.user.has_perm("reports.view_report"):
         return []
+    from reports.switch import enabled as reports_enabled
+    if not reports_enabled():
+        return []
     from reports.links import reports_for
     return reports_for(result.system.report_no)
 

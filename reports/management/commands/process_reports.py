@@ -16,6 +16,7 @@ from reports.embeddings import EmbeddingError
 from reports.processing import (claim_next_report, embed_missing, process_report, reset_stuck_reports,
                                 vectors_enabled)
 from reports.summary import summarize_next
+from reports.switch import enabled as reports_enabled
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +53,16 @@ class Command(BaseCommand):
                           f"Ollama：{settings.FB_OLLAMA_URL or '（未設定，只用關鍵字搜尋）'}")
         self._reset_stuck(interval)
         backoff = interval
+        paused = False
         while True:
+            if not reports_enabled():
+                # 測試報告功能已停用（FB_REPORTS_ENABLED=0）：暫停處理，不佔用顯示卡
+                if not paused:
+                    self.stdout.write("測試報告功能已停用（FB_REPORTS_ENABLED=0），暫停處理。")
+                    paused = True
+                time.sleep(max(interval, 30))
+                continue
+            paused = False
             try:
                 self.run_pending()
                 self.fill_vectors()

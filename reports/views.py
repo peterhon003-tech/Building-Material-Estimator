@@ -16,6 +16,7 @@ from . import answer as ai
 from . import chat as chat_logic
 from .models import Report, ReportChat, ReportQuestion
 from .search import search
+from .switch import require_enabled
 from .uploads import save_report_file
 
 VIEW_PERM = "reports.view_report"
@@ -38,6 +39,7 @@ def _search_params(data):
 
 @login_required
 @permission_required(VIEW_PERM, raise_exception=True)
+@require_enabled
 def report_search(request):
     q, brand, report_id, include_expired = _search_params(request.GET)
 
@@ -60,6 +62,7 @@ def report_search(request):
 @require_POST
 @login_required
 @permission_required(VIEW_PERM, raise_exception=True)
+@require_enabled
 def report_answer(request):
     """AI 回答：由搜尋頁用 JavaScript 呼叫，回傳答案的 HTML 片段。"""
     if not ai.enabled():
@@ -85,6 +88,7 @@ def report_answer(request):
 
 @login_required
 @permission_required(VIEW_PERM, raise_exception=True)
+@require_enabled
 def report_pdf(request, pk):
     """在瀏覽器開啟 PDF（網址加 #page=N 可以直接跳到該頁）。要登入及有權限；隱藏了的報告只有管理員可以開啟。"""
     report = get_object_or_404(Report, pk=pk)
@@ -114,6 +118,7 @@ def _parse_date(value):
 
 @login_required
 @permission_required(ADD_PERM, raise_exception=True)
+@require_enabled
 def report_upload(request):
     errors = []
     if request.method == "POST":
@@ -175,6 +180,7 @@ def _message_context(message):
 
 @login_required
 @permission_required(VIEW_PERM, raise_exception=True)
+@require_enabled
 def report_chat(request, pk=None):
     if not ai.enabled():
         raise Http404
@@ -194,6 +200,7 @@ def report_chat(request, pk=None):
 @require_POST
 @login_required
 @permission_required(VIEW_PERM, raise_exception=True)
+@require_enabled
 def report_chat_send(request):
     """送出一個問題，回傳問題和 AI 回答的 HTML。"""
     if not ai.enabled():
@@ -220,6 +227,7 @@ def report_chat_send(request):
 @require_POST
 @login_required
 @permission_required(VIEW_PERM, raise_exception=True)
+@require_enabled
 def report_chat_delete(request, pk):
     get_object_or_404(ReportChat, pk=pk, user=request.user).delete()
     return redirect("report_chat_new")
