@@ -105,8 +105,15 @@ def source_title(s):
     return f"{s.report.label()} p.{s.page_no}" if s.page_no else f"{s.report.label()} ({tr('報告摘要')})"
 
 
-def enabled():
+def server_ready():
+    """伺服器有沒有設定 AI（Ollama 網址和生成模型）。"""
     return bool(settings.FB_OLLAMA_URL and settings.FB_CHAT_MODEL)
+
+
+def enabled():
+    """AI 回答／AI 對話：伺服器已設定，而且系統管理 → 功能開關「AI 回答及 AI 對話」有勾選。"""
+    from estimator.features import feature_on
+    return server_ready() and feature_on("ai")
 
 
 def answer_language(question):

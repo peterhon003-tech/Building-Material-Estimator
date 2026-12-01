@@ -10,7 +10,8 @@ DEDUP_MINUTES = 10
 
 
 def enabled():
-    return getattr(settings, "FB_CALC_HISTORY_ENABLED", True)
+    from estimator.features import feature_on
+    return feature_on("calc_history")
 
 
 def keep_days():

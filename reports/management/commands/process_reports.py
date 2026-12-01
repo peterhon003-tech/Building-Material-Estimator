@@ -56,9 +56,9 @@ class Command(BaseCommand):
         paused = False
         while True:
             if not reports_enabled():
-                # 測試報告功能已停用（FB_REPORTS_ENABLED=0）：暫停處理，不佔用顯示卡
+                # 測試報告功能已停用（功能開關或 .env）：暫停處理，不佔用顯示卡
                 if not paused:
-                    self.stdout.write("測試報告功能已停用（FB_REPORTS_ENABLED=0），暫停處理。")
+                    self.stdout.write("測試報告功能已停用（系統管理 → 功能開關，或 .env），暫停處理。")
                     paused = True
                 time.sleep(max(interval, 30))
                 continue

@@ -466,3 +466,33 @@ class ActivityLog(models.Model):
 
     def __str__(self):
         return f"{self.created_at:%Y-%m-%d %H:%M} · {self.username} · {self.get_action_display()}"
+
+
+class FeatureSettings(models.Model):
+    """功能開關（系統管理 → 功能開關）：按一下即時生效，不用重新啟動。只有一行資料。
+
+    每個功能要「這裏開啟」而且「伺服器容許」（.env 沒有寫 0）才會開啟。
+    """
+
+    calc_history_enabled = models.BooleanField(tl("計價紀錄"), default=True,
+                                               help_text=tl("自動記錄每次計價，選單顯示「計價紀錄」"))
+    quotes_enabled = models.BooleanField(tl("報價"), default=True,
+                                         help_text=tl("選單「報價」及「另存為報價／轉為報價」按鈕"))
+    reports_enabled = models.BooleanField(tl("測試報告"), default=True,
+                                          help_text=tl("報告搜尋、上載、計價頁「查看報告」；停用時背景處理也暫停"))
+    ai_enabled = models.BooleanField(tl("AI 回答及 AI 對話"), default=True,
+                                     help_text=tl("測試報告的 AI 回答和 AI 對話（要先開啟「測試報告」）"))
+    updated_at = models.DateTimeField(tl("最後更新"), auto_now=True)
+
+    class Meta:
+        verbose_name = tl("功能開關")
+        verbose_name_plural = tl("功能開關")
+
+    def __str__(self):
+        return str(self._meta.verbose_name)
+
+    def save(self, *args, **kwargs):
+        self.pk = 1                      # 永遠只有一行
+        super().save(*args, **kwargs)
+        from .features import clear_cache
+        clear_cache()

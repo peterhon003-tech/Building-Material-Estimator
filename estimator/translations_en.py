@@ -783,4 +783,19 @@ EN = {
     "這份報告的摘要還在產生中，AI 只用了部分原文作答，總結可能不完整。":
         "The summary of this report is still being created, so the AI used only some passages; the summary may be incomplete.",
     "摘要失敗次數": "Summary failures",
+    # ---------- 功能開關 ----------
+    "功能開關": "Feature switches",
+    "計價紀錄": "Calculation history",
+    "自動記錄每次計價，選單顯示「計價紀錄」": "Record every calculation; shows \"Calculation history\" in the menu",
+    "選單「報價」及「另存為報價／轉為報價」按鈕": "\"Quotations\" menu and the \"Save as quotation / Convert to quotation\" buttons",
+    "報告搜尋、上載、計價頁「查看報告」；停用時背景處理也暫停": "Report search, upload and \"View report\" on the estimate page; background processing pauses when off",
+    "AI 回答及 AI 對話": "AI answers and AI chat",
+    "測試報告的 AI 回答和 AI 對話（要先開啟「測試報告」）": "AI answers and AI chat for test reports (\"Test reports\" must be on)",
+    "伺服器狀態": "Server status",
+    "伺服器容許全部功能；上面勾選即開啟。": "The server allows all features; tick above to turn them on.",
+    "伺服器已停用（.env 寫了 {setting}），這裏不能開啟。": "Turned off on the server (.env has {setting}); cannot be turned on here.",
+    "伺服器未設定 AI（.env 的 FB_OLLAMA_URL 或 FB_CHAT_MODEL 是空的），這裏不能開啟。":
+        "AI is not set up on the server (FB_OLLAMA_URL or FB_CHAT_MODEL in .env is empty); cannot be turned on here.",
+    "這個功能已從系統移除。": "This feature has been removed from the system.",
+    "✗ 停用（伺服器）": "✗ Off (server)",
 }

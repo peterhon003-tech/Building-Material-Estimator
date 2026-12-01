@@ -34,7 +34,8 @@ At most 15 bullets in total. Only use facts in the notes. Skip a heading if ther
 
 
 def summaries_enabled():
-    return bool(settings.FB_REPORT_SUMMARY and settings.FB_OLLAMA_URL and settings.FB_CHAT_MODEL)
+    from .answer import enabled as ai_enabled
+    return bool(settings.FB_REPORT_SUMMARY and ai_enabled())
 
 
 def page_batches(report, limit=None):

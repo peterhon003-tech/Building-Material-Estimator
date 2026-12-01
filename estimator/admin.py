@@ -6,14 +6,18 @@
 """
 from decimal import Decimal
 
+from django.apps import apps as django_apps
 from django.contrib import admin
+from django.shortcuts import redirect
 from django.utils import timezone
+from django.utils.html import format_html_join
+from django.utils.safestring import mark_safe
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
 
 from . import audit
 from .i18n import tl, tr
-from .models import (ActivityLog, FireSystem, ImportBatch, LoginFailure, Material, SecurityEvent, MaterialLog, MaterialPrice, SpanRule, StudRule, SystemComponent,
+from .models import (ActivityLog, FeatureSettings, FireSystem, ImportBatch, LoginFailure, Material, SecurityEvent, MaterialLog, MaterialPrice, SpanRule, StudRule, SystemComponent,
                      UserProfile)
 
 PRICE_FIELDS = ["unit_price", "supplier", "effective_date", "note", "updated_by", "created_at"]
@@ -337,3 +341,79 @@ admin.site.unregister(User)
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
     inlines = [UserProfileInline]
+
+
+
+@admin.register(FeatureSettings)
+class FeatureSettingsAdmin(admin.ModelAdmin):
+    """功能開關：只有一頁，按「儲存」即時生效。伺服器（.env）停用了的功能不能在這裏開啟。"""
+    fields = ["calc_history_enabled", "quotes_enabled", "reports_enabled", "ai_enabled", "server_status", "updated_at"]
+
+    SERVER_NOTES = {
+        "calc_history_enabled": ("calc_history", "FB_CALC_HISTORY_ENABLED=0"),
+        "quotes_enabled": ("quotes", "FB_QUOTES_ENABLED=0"),
+        "reports_enabled": ("reports", "FB_REPORTS_ENABLED=0"),
+    }
+
+    APPS = {"calc_history_enabled": "history", "quotes_enabled": "quotes",
+            "reports_enabled": "reports", "ai_enabled": "reports"}
+
+    def _blocked(self):
+        """伺服器停用了的欄位 → 原因。"""
+        from .features import server_allows
+        blocked = {f: tr("伺服器已停用（.env 寫了 {setting}），這裏不能開啟。", setting=s)
+                   for f, (name, s) in self.SERVER_NOTES.items() if not server_allows(name)}
+        if django_apps.is_installed("reports"):
+            from reports.answer import server_ready
+            if not server_ready():
+                blocked["ai_enabled"] = tr("伺服器未設定 AI（.env 的 FB_OLLAMA_URL 或 FB_CHAT_MODEL 是空的），這裏不能開啟。")
+        for field, app in self.APPS.items():
+            if not django_apps.is_installed(app):
+                blocked[field] = tr("這個功能已從系統移除。")
+        return blocked
+
+    def get_fields(self, request, obj=None):
+        # 伺服器停用了的功能：顯示「停用（伺服器）」，不顯示剔選框
+        blocked = self._blocked()
+        return [f"{f}_blocked" if f in blocked else f for f in self.fields]
+
+    def get_readonly_fields(self, request, obj=None):
+        return ["server_status", "updated_at", *(f"{f}_blocked" for f in self._blocked())]
+
+    def _blocked_display(self, obj):
+        return tr("✗ 停用（伺服器）")
+
+    @admin.display(description=tl("計價紀錄"))
+    def calc_history_enabled_blocked(self, obj):
+        return self._blocked_display(obj)
+
+    @admin.display(description=tl("報價"))
+    def quotes_enabled_blocked(self, obj):
+        return self._blocked_display(obj)
+
+    @admin.display(description=tl("測試報告"))
+    def reports_enabled_blocked(self, obj):
+        return self._blocked_display(obj)
+
+    @admin.display(description=tl("AI 回答及 AI 對話"))
+    def ai_enabled_blocked(self, obj):
+        return self._blocked_display(obj)
+
+    @admin.display(description=tl("伺服器狀態"))
+    def server_status(self, obj):
+        blocked = self._blocked()
+        if not blocked:
+            return tr("伺服器容許全部功能；上面勾選即開啟。")
+        labels = {f.name: f.verbose_name for f in FeatureSettings._meta.fields}
+        return format_html_join(mark_safe("<br>"), "{}：{}", ((str(labels[f]), msg) for f, msg in blocked.items()))
+
+    def changelist_view(self, request, extra_context=None):
+        # 只有一頁：直接打開設定
+        obj, _ = FeatureSettings.objects.get_or_create(pk=1)
+        return redirect("admin:estimator_featuresettings_change", obj.pk)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

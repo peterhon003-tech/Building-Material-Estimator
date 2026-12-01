@@ -135,18 +135,20 @@ STORAGES = {
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# ---------- 功能開關：寫在 .env，改完執行 docker compose up -d（不用改程式碼）----------
-# 1 = 開啟（不寫就是開啟），0 = 停用。停用只是隱藏選單和按鈕、網址顯示 404，數據全部保留。
+# ---------- 功能開關 ----------
+# 日常開關：系統管理 → 功能開關（即時生效）。
+# 以下是「伺服器總掣」，寫在 .env：1 或不寫 = 容許；0 = 強制停用（功能開關頁也開不到）。
+# 改 .env 後執行 docker compose up -d。停用只是隱藏選單和按鈕、網址顯示 404，數據全部保留。
 
-# 自動計價紀錄：.env 寫 FB_CALC_HISTORY_ENABLED=0 停用；FB_CALC_HISTORY_DAYS=保留日數
+# 自動計價紀錄：FB_CALC_HISTORY_ENABLED；FB_CALC_HISTORY_DAYS=保留日數
 FB_CALC_HISTORY_ENABLED = os.environ.get("FB_CALC_HISTORY_ENABLED", "1") == "1"
 FB_CALC_HISTORY_DAYS = int(os.environ.get("FB_CALC_HISTORY_DAYS", "180"))
 
-# 報價（quotes app）：.env 寫 FB_QUOTES_ENABLED=0 停用
+# 報價（quotes app）：FB_QUOTES_ENABLED
 FB_QUOTES_ENABLED = os.environ.get("FB_QUOTES_ENABLED", "1") == "1"
 
 # 測試報告庫（reports app）
-# 開關：.env 寫 FB_REPORTS_ENABLED=0 = 隱藏整個測試報告功能（選單、AI 對話、查看報告連結），數據保留
+# 伺服器總掣：FB_REPORTS_ENABLED=0 = 強制停用整個測試報告功能（選單、AI 對話、查看報告連結），數據保留
 FB_REPORTS_ENABLED = os.environ.get("FB_REPORTS_ENABLED", "1") == "1"
 # 報告 PDF 存放處：不公開，只可經要登入的下載頁面取得（Docker 內是 private_data volume）
 FB_PRIVATE_DIR = Path(os.environ.get("FB_PRIVATE_DIR", BASE_DIR / "private"))
