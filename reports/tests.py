@@ -129,13 +129,16 @@ def fake_ollama(vectors):
 class TempPrivateDirMixin:
     """每個測試用臨時資料夾存放 PDF。"""
 
+    REPORTS_ENABLED = True       # 測試「停用」的類別改為 False
+
     def setUp(self):
         super().setUp()
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        # 測試不可以連接真正的 Ollama（Docker 內連得到，會令測試變慢及結果不定）
+        # 測試不可以連接真正的 Ollama（Docker 內連得到，會令測試變慢及結果不定）；
+        # 功能開關固定為開啟，不受 .env（例如 FB_REPORTS_ENABLED=0）影響
         override = override_settings(FB_PRIVATE_DIR=self.tmp, FB_OLLAMA_URL="http://ollama.invalid:11434",
-                                     FB_REPORT_SUMMARY=False)
+                                     FB_REPORT_SUMMARY=False, FB_REPORTS_ENABLED=self.REPORTS_ENABLED)
         override.enable()
         self.addCleanup(override.disable)
 
@@ -1267,6 +1270,8 @@ class ChatViewTests(ReportTestData, TestCase):
 @override_settings(FB_DEFAULT_LANGUAGE="zh-hant", FB_REPORTS_ENABLED=False, FB_CHAT_MODEL="qwen2.5:3b")
 class ReportSwitchTests(ReportTestData, TestCase):
     """FB_REPORTS_ENABLED = 0：隱藏選單、AI 對話和「查看報告」連結，網址 404，數據保留。"""
+
+    REPORTS_ENABLED = False
 
     @classmethod
     def setUpTestData(cls):
