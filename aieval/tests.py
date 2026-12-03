@@ -402,3 +402,25 @@ class ChatUrlTests(TestCase):
         self.assertEqual(seen, ["http://192.168.0.67:11434"])
         self.assertIn("Ollama：http://192.168.0.67:11434", out.getvalue())
         self.assertEqual(settings.FB_CHAT_OLLAMA_URL, "")
+
+
+class RefusalTests(TestCase):
+    def test_paraphrased_refusals(self):
+        for text in ("報告中並未包含關於防火門的具體測試數據。", "這些報告沒有提及任何 Knauf 品牌。",
+                     "报告中没有相关资料", "The reports do not mention fire doors."):
+            self.assertTrue(scoring.is_refusal(text), text)
+        self.assertFalse(scoring.is_refusal("RHS 跨度最多 6 米 [1]。"))
+
+    def test_not_found_sentence_followed_by_explanation(self):
+        from reports.answer import is_not_found
+        self.assertTrue(is_not_found("報告中找不到相關資料。提供的來源文件主要討論火災測試性能、系統構建材料、鋼架規格及防火標準，"
+                                     "並未提及該天花板膜的保養期限或維護年限。"))
+        self.assertTrue(is_not_found("The reports do not contain this information. They only cover fire tests."))
+        self.assertFalse(is_not_found("RHS 跨度最多 6 米 [1]。報告中找不到其他跨度的資料。"))
+
+    def test_prompt_has_new_rules(self):
+        from reports.answer import system_prompt
+        text = system_prompt("zh")
+        self.assertIn("Answer only what was asked", text)
+        self.assertIn("several systems", text)
+        self.assertIn("9. Use the earlier conversation", system_prompt("zh", chat=True))

@@ -57,6 +57,18 @@ def simplified_chars(text):
     return sorted({ch for ch in str(text or "") if ch in SIMPLIFIED_ONLY})
 
 
+# 報告沒有資料時，模型用自己的說法拒答（例如「報告並未提及防火門」）也算對
+REFUSAL_RE = re.compile(
+    r"找不到|無法找到|沒有(?:相關|任何)?(?:資料|資訊|數據|提及|提到|包含|記載)|未(?:有)?(?:提及|提到|包含|記載|列出)|"
+    r"並(?:未|沒有)(?:提及|提到|包含|記載|列出)|不包含|"
+    r"do(?:es)? not (?:contain|mention|include|provide)|not mentioned|no information|cannot find|could not find",
+    re.I)
+
+
+def is_refusal(text):
+    return bool(REFUSAL_RE.search(to_traditional(str(text or ""))))
+
+
 def has_cjk(text):
     return bool(re.search(r"[㐀-鿿]", str(text or "")))
 

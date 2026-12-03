@@ -135,7 +135,8 @@ def evaluate(row, answer=True):
     res.general = out.general
     res.warnings += out.warnings
     res.not_found = out.not_found
-    res.not_found_ok = out.not_found if res.expect_not_found else not out.not_found
+    # 應該找不到的題目：用自己的說法拒答也算對；其他題目：只按系統的「找不到」判斷
+    res.not_found_ok = (out.not_found or scoring.is_refusal(out.text)) if res.expect_not_found else not out.not_found
     if keys and not res.expect_not_found:
         by_number = {s.number: s for s in out.sources}
         res.cite_ok = any(source_matches(by_number[n], keys, pages) for n in out.cited if n in by_number)
