@@ -8,7 +8,7 @@ import math
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from reports.embeddings import EmbeddingError, embed, installed_models, ollama_version
+from reports.embeddings import EmbeddingError, chat_url, embed, installed_models, ollama_version
 from reports.models import EMBED_DIM
 
 SAMPLES = [
@@ -46,8 +46,11 @@ class Command(BaseCommand):
         if not model:
             self.stdout.write("AI 回答：未設定（FB_CHAT_MODEL 是空的）")
             return
+        url = chat_url()
+        if url != settings.FB_OLLAMA_URL.rstrip("/"):
+            self.stdout.write(f"AI 回答用另一個 Ollama：{url}（FB_CHAT_OLLAMA_URL）")
         try:
-            names = installed_models()
+            names = installed_models(base=url)
         except EmbeddingError as e:
             raise CommandError(str(e))
         wanted = model if ":" in model else f"{model}:latest"

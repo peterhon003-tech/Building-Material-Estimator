@@ -21,7 +21,7 @@ from django.utils.safestring import mark_safe
 
 from estimator.i18n import ZH_HANS, current_language, to_simplified, tr
 
-from .embeddings import OllamaError, ollama_request
+from .embeddings import OllamaError, chat_url, ollama_request
 
 NOT_FOUND = {
     "zh": "報告中找不到相關資料。",
@@ -107,7 +107,7 @@ def source_title(s):
 
 def server_ready():
     """伺服器有沒有設定 AI（Ollama 網址和生成模型）。"""
-    return bool(settings.FB_OLLAMA_URL and settings.FB_CHAT_MODEL)
+    return bool(chat_url() and settings.FB_CHAT_MODEL)
 
 
 def enabled():
@@ -157,19 +157,42 @@ def build_messages(question, sources, lang, history=(), allow_general=False):
     return messages
 
 
+THINKING_ONLY = ("AI 模型只寫了思考過程，未寫出答案（字數上限已用完）。使用 qwen3.5、deepseek-r1 等會先思考的模型時，"
+                 "請在 .env 加上 FB_CHAT_THINK=0（關閉思考），或加大 FB_CHAT_MAX_TOKENS。")
+
+
+def think_option():
+    """FB_CHAT_THINK：0 → False（關閉思考）、1 → True、留空 → None（不指定，用模型預設）。"""
+    value = str(getattr(settings, "FB_CHAT_THINK", "") or "").strip().lower()
+    if value in ("0", "false", "no", "off"):
+        return False
+    if value in ("1", "true", "yes", "on"):
+        return True
+    return None
+
+
+def chat_payload(messages, options, **extra):
+    """Ollama /api/chat 的請求內容（AI 回答、摘要、評估共用）。"""
+    payload = {"model": settings.FB_CHAT_MODEL, "messages": messages, "stream": False,
+               "keep_alive": "10m", "options": options, **extra}
+    think = think_option()
+    if think is not None:
+        payload["think"] = think
+    return payload
+
+
 def chat(messages, timeout=None, temperature=0.1, max_tokens=None):
     """max_tokens：最多寫多少 token。細模型有時會不停重複，要設上限，否則會一直寫到超時。"""
     options = {"temperature": temperature, "num_ctx": settings.FB_CHAT_NUM_CTX,
                "num_predict": max_tokens or settings.FB_CHAT_MAX_TOKENS,
                "repeat_penalty": 1.15}
-    data = ollama_request("/api/chat", {
-        "model": settings.FB_CHAT_MODEL,
-        "messages": messages,
-        "stream": False,
-        "keep_alive": "10m",
-        "options": options,
-    }, timeout=timeout or settings.FB_CHAT_TIMEOUT)
-    return ((data.get("message") or {}).get("content") or "").strip()
+    data = ollama_request("/api/chat", chat_payload(messages, options),
+                          timeout=timeout or settings.FB_CHAT_TIMEOUT, base=chat_url())
+    message = data.get("message") or {}
+    content = (message.get("content") or "").strip()
+    if not content and (message.get("thinking") or "").strip():
+        raise OllamaError(THINKING_ONLY)
+    return content
 
 
 def to_traditional(text):

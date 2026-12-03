@@ -27,10 +27,16 @@ def _base_url():
     return settings.FB_OLLAMA_URL.rstrip("/")
 
 
-def _request(path, payload=None, timeout=None):
-    if not settings.FB_OLLAMA_URL:
+def chat_url():
+    """AI 回答（生成模型）用的 Ollama：FB_CHAT_OLLAMA_URL；沒有設定就和向量用同一個（FB_OLLAMA_URL）。"""
+    return (getattr(settings, "FB_CHAT_OLLAMA_URL", "") or settings.FB_OLLAMA_URL or "").rstrip("/")
+
+
+def _request(path, payload=None, timeout=None, base=None):
+    base = (base or settings.FB_OLLAMA_URL or "").rstrip("/")
+    if not base:
         raise EmbeddingError("未設定 Ollama（FB_OLLAMA_URL 是空的），只可以用關鍵字搜尋。")
-    url = _base_url() + path
+    url = base + path
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="GET" if data is None else "POST",
                                  headers={"Content-Type": "application/json"})
@@ -49,14 +55,14 @@ def _request(path, payload=None, timeout=None):
         raise EmbeddingError(f"Ollama 的回覆不是 JSON：{e}") from e
 
 
-def ollama_request(path, payload=None, timeout=None):
-    """給其他模組（例如 AI 回答）呼叫 Ollama 用。"""
-    return _request(path, payload, timeout)
+def ollama_request(path, payload=None, timeout=None, base=None):
+    """給其他模組（例如 AI 回答）呼叫 Ollama 用。base = 另一個 Ollama 的網址（預設 FB_OLLAMA_URL）。"""
+    return _request(path, payload, timeout, base)
 
 
-def installed_models():
+def installed_models(base=None):
     """Ollama 已下載的模型名稱，例如 ["bge-m3:latest", "qwen2.5:3b"]。"""
-    return [m.get("name", "") for m in _request("/api/tags", timeout=10).get("models", [])]
+    return [m.get("name", "") for m in _request("/api/tags", timeout=10, base=base).get("models", [])]
 
 
 def ollama_version():

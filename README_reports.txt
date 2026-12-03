@@ -109,6 +109,10 @@ AI 對話（「測試報告」頁上方的「AI 對話」按鈕）
    FB_SUMMARY_IDLE_SECONDS=120  過去多少秒內有人搜尋或用 AI，worker 就暫停寫摘要（用家優先）
    FB_SUMMARY_MAX_ATTEMPTS=3    一份報告的摘要失敗多少次就略過（可在系統管理重新產生）
    FB_CHAT_MAX_TOKENS=700   AI 答案最多多長（防止細模型不停重複）
+   FB_CHAT_OLLAMA_URL=      AI 回答用另一部電腦的 Ollama，例如 http://192.168.0.67:11434
+                            （留空 = 和搜尋用同一個 FB_OLLAMA_URL；那部電腦要開放 11434 埠並加防火牆限制）
+   FB_CHAT_THINK=           「會先思考」的模型（qwen3.5、deepseek-r1）：0 = 關閉思考（較快，建議）；
+                            1 = 開啟（較慢，可能要加大 FB_CHAT_MAX_TOKENS 和 FB_CHAT_TIMEOUT）；留空 = 模型預設
    FB_OCR_ENABLED=1         0 = 不做 OCR（掃描頁面就搜尋不到）
    FB_OCR_LANG=eng+chi_tra  OCR 語言（英文 + 繁體中文）
    FB_OCR_DPI=200           掃描頁面轉成圖片的解像度；字太細讀不到可以試 300（會較慢）

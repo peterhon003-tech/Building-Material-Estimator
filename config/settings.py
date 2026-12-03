@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "quotes",           # 報價（附加功能，可移除，見 README）
     "reports",          # 測試報告庫：上載 PDF、搜尋（見 README_reports.txt）
     "mcpserver",        # MCP 伺服器：給 MCP 客戶端（例如 ollmcp）使用（見 README_mcp.txt）
+    "aieval",           # AI 評估：python manage.py evaluate_ai（見 README_eval.txt）
 ]
 
 MIDDLEWARE = [
@@ -161,9 +162,13 @@ FB_OLLAMA_TIMEOUT = int(os.environ.get("FB_OLLAMA_TIMEOUT", "120"))
 FB_OLLAMA_QUERY_TIMEOUT = int(os.environ.get("FB_OLLAMA_QUERY_TIMEOUT", "25"))
 # AI 回答（第二階段）：本地生成模型根據搜尋到的原文寫出答案，每句註明出處
 FB_CHAT_MODEL = os.environ.get("FB_CHAT_MODEL", "qwen2.5:3b")    # 留空 = 不用 AI 回答
+# AI 回答用另一部電腦的 Ollama（例如 http://192.168.0.67:11434）；留空 = 和向量用同一個（FB_OLLAMA_URL）
+FB_CHAT_OLLAMA_URL = os.environ.get("FB_CHAT_OLLAMA_URL", "").strip()
 FB_CHAT_TIMEOUT = int(os.environ.get("FB_CHAT_TIMEOUT", "40"))   # 秒；加上搜尋時間要比 gunicorn 的 60 秒短
 FB_CHAT_NUM_CTX = int(os.environ.get("FB_CHAT_NUM_CTX", "4096"))  # 模型一次讀多少 token（問題 + 原文 + 答案）
 FB_CHAT_MAX_TOKENS = int(os.environ.get("FB_CHAT_MAX_TOKENS", "700"))  # 答案最多多少 token（防止不停重複）
+# 「會先思考」的模型（例如 qwen3.5、deepseek-r1）：0 = 關閉思考（較快，建議）；1 = 開啟；留空 = 用模型預設
+FB_CHAT_THINK = os.environ.get("FB_CHAT_THINK", "").strip().lower()
 FB_ANSWER_SOURCES = int(os.environ.get("FB_ANSWER_SOURCES", "6"))  # 給 AI 讀最相關的多少段原文
 FB_ANSWER_AUTO = os.environ.get("FB_ANSWER_AUTO", "0") == "1"      # 1 = 搜尋後自動產生 AI 回答
 # 整份報告的摘要（AI 對話「總結／比較」用），worker 在背景產生。0 = 不產生
