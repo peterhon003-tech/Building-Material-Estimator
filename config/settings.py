@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "history",          # 自動計價紀錄（附加功能，可移除，見 README）
     "quotes",           # 報價（附加功能，可移除，見 README）
     "reports",          # 測試報告庫：上載 PDF、搜尋（見 README_reports.txt）
+    "mcpserver",        # MCP 伺服器：給 MCP 客戶端（例如 ollmcp）使用（見 README_mcp.txt）
 ]
 
 MIDDLEWARE = [
@@ -172,6 +173,8 @@ FB_SUMMARY_BATCH_CHARS = int(os.environ.get("FB_SUMMARY_BATCH_CHARS", "4000"))
 FB_SUMMARY_IDLE_SECONDS = int(os.environ.get("FB_SUMMARY_IDLE_SECONDS", "120"))
 FB_SUMMARY_MAX_ATTEMPTS = int(os.environ.get("FB_SUMMARY_MAX_ATTEMPTS", "3"))   # 失敗多少次就略過
 FB_SUMMARY_TIMEOUT = int(os.environ.get("FB_SUMMARY_TIMEOUT", "180"))      # 背景工作，可以等久一點
+# MCP 伺服器：是否可以提供價錢（預設不可以；只配合本地 AI 時才考慮開啟）
+FB_MCP_ALLOW_PRICES = os.environ.get("FB_MCP_ALLOW_PRICES", "0") == "1"
 # OCR（文字辨識）：掃描的頁面用 Tesseract 讀出文字。0 = 不做 OCR
 FB_OCR_ENABLED = os.environ.get("FB_OCR_ENABLED", "1") == "1"
 FB_OCR_LANG = os.environ.get("FB_OCR_LANG", "eng+chi_tra")     # 英文 + 繁體中文

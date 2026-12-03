@@ -798,4 +798,6 @@ EN = {
         "AI is not set up on the server (FB_OLLAMA_URL or FB_CHAT_MODEL in .env is empty); cannot be turned on here.",
     "這個功能已從系統移除。": "This feature has been removed from the system.",
     "✗ 停用（伺服器）": "✗ Off (server)",
+    "MCP 伺服器": "MCP server",
+    "MCP 工具": "MCP tool",
 }

@@ -438,6 +438,7 @@ class ActivityLog(models.Model):
     ADMIN_ADD, ADMIN_CHANGE, ADMIN_DELETE, OTHER = "admin_add", "admin_change", "admin_delete", "other"
     REPORT_SEARCH, REPORT_VIEW, REPORT_UPLOAD = "report_search", "report_view", "report_upload"
     REPORT_ANSWER = "report_answer"
+    MCP_TOOL = "mcp_tool"
     ACTION_CHOICES = [
         (LOGIN, tl("登入")), (LOGOUT, tl("登出")), (LOGIN_FAILED, tl("登入失敗")),
         (CALC, tl("計算")), (EXPORT, tl("匯出／下載")), (VIEW_PRICE, tl("查看價錢")),
@@ -446,6 +447,7 @@ class ActivityLog(models.Model):
         (ADMIN_DELETE, tl("系統管理：刪除")),
         (REPORT_SEARCH, tl("搜尋測試報告")), (REPORT_VIEW, tl("開啟測試報告")), (REPORT_UPLOAD, tl("上載測試報告")),
         (REPORT_ANSWER, tl("AI 回答測試報告問題")),
+        (MCP_TOOL, tl("MCP 工具")),
         (OTHER, tl("其他操作")),
     ]
 
