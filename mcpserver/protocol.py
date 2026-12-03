@@ -20,7 +20,8 @@ log = logging.getLogger(__name__)
 SERVER_INFO = {"name": "fireboard", "version": "1.0"}
 SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 INSTRUCTIONS = ("防火板計價系統（Fire Board Estimator）。計價用 estimate，列出系統用 list_systems，"
-                "查報告原文用 search_reports，報告摘要用 report_summary。數字一定要來自工具的結果，不要自己估計。")
+                "查報告原文用 search_reports，報告摘要用 report_summary。只填用戶提供了的參數，不要猜。"
+                "數字一定要照抄工具的結果，不要自己計算、加總或估計。用繁體中文回答（用戶用英文就用英文）。")
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 

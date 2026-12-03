@@ -198,10 +198,11 @@ def evaluate(row, ctx, model, timeout, system_prompt=True):
         return res
 
     want = (row["expect_tool"] or "").strip()
+    wanted = set(scoring.split_list(want, "|"))          # 「search_reports|report_summary」= 兩個都接受
     if want.lower() == "none":
         res.tool_ok = not res.calls
     elif want:
-        mine = [c for c in res.calls if c.name == want]
+        mine = [c for c in res.calls if c.name in wanted]
         res.tool_ok = bool(mine)
         expected = scoring.parse_args(row["expect_args"])
         if expected and mine:

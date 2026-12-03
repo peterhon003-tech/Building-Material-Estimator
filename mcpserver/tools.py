@@ -188,17 +188,23 @@ TOOLS = [
     },
     {
         "name": "estimate",
-        "description": "計算防火板系統的材料用量。用戶問要甚麼材料、幾多料時使用。不要自己估計數字。"
-                       " / Calculate materials for a fire board system.",
+        "description": "計算防火板系統的材料用量。用戶問要甚麼材料、幾多料時使用。只填用戶提供了的參數；"
+                       "答案中的數字照抄工具結果，不要自己計算、加總或估計。 / Calculate materials for a fire board system.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "system": {"type": "string", "description": "系統，例如 Ceiling Membrane System 2、Gas Pipe、Partition Promina"},
-                "hours": {"type": "string", "description": "耐火時間，例如 2 或 2 小時"},
-                "span": {"type": "string", "description": "Ceiling Membrane 的 RHS 跨度，例如 5 m"},
-                "wall_height": {"type": "string", "description": "Partition 的牆高，例如 4 m"},
-                "area": {"type": "string", "description": "總面積，例如 120 m²（可選）"},
-                "brand": {"type": "string", "description": "品牌，例如 Promat（可選）"},
+                "system": {"type": "string",
+                           "description": "系統名稱，可以直接填用戶的說法，例如 天花膜、氣喉、包天花、間牆、Promina 間牆、"
+                                          "Ceiling Membrane System 2、Gas Pipe、Partition Promat-H。不確定時先用 list_systems"},
+                "hours": {"type": "string", "description": "耐火時間（小時），照用戶所說填寫"},
+                "span": {"type": "string",
+                         "description": "只適用於 Ceiling Membrane（天花膜）：RHS 跨度，數字加單位（m 或 mm）。用戶沒有提供就不要填"},
+                "wall_height": {"type": "string",
+                                "description": "只適用於 Partition（間牆）：牆高，數字加單位（m 或 mm）。用戶沒有提供就不要填，"
+                                               "不要用耐火時間的數字"},
+                "area": {"type": "string",
+                         "description": "用戶提供的總面積（m² 或平方呎）。用戶沒有提供就不要填，不要猜"},
+                "brand": {"type": "string", "description": "品牌（可選）。用戶沒有提到就不要填"},
             },
             "required": ["system", "hours"],
         },

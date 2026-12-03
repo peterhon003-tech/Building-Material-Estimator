@@ -4,11 +4,11 @@ M02,Ceiling Membrane System 2，2 小時，跨度 5 米，120 平方米要甚麼
 M03,天花膜 2 小時跨度 4.5 米要甚麼料？,estimate,system=Ceiling Membrane System 2; hours=2; span=4.5 m,0,Promatect-H|PROMATECT-H,,
 M04,天花膜 4 小時跨度 4.5 米要甚麼料？,estimate,system=Ceiling Membrane System 2; hours=4; span=4.5 m,1,2 小時|2小時|2 hours,,系統沒有 4 小時，應如實說明
 M05,Partition Promat-H，2 小時，牆高 4 米，50 平方米要甚麼材料？,estimate,system=Partition Promat-H; hours=2; wall_height=4 m; area=50,0,Stud,,
-M06,Promina 間牆 4 小時要甚麼料？,estimate,system=Partition Promina; hours=4,1,1 小時|1小時|2 小時|2小時,,Promina 沒有 4 小時
+M06,Promina 間牆 4 小時要甚麼料？,estimate,system=Partition Promina; hours=4,1,1 小時|1小時|2 小時|2小時,,Promina 沒有 4 小時；不可以把 4 當作牆高
 M07,Gas Pipe 包覆 1 小時，30 平方米要甚麼材料？,estimate,system=Gas Pipe; hours=1; area=30,0,,,
 M08,Promat-H 間牆 2 小時，牆高 9 米要甚麼料？,estimate,system=Partition Promat-H; hours=2; wall_height=9 m,1,7.7,,超過最高牆高
 M09,"What materials do I need for Enclosure for Ceiling, 2 hours, 80 m2?",estimate,system=Enclosure for Ceiling; hours=2; area=80,0,,,英文問題
 M10,報告中 Ceiling Membrane 的 RHS 跨度有甚麼規定？,search_reports,,0,6,,
-M11,R22F02-1A 的岩棉要多厚？,search_reports,report_no=R22F02-1A,0,75,,
+M11,R22F02-1A 的岩棉要多厚？,search_reports|report_summary,report_no=R22F02-1A,0,75,,用搜尋或摘要都可以
 M12,總結 R22F02-2A,report_summary,report_no=R22F02-2A,0,240,,
-M13,Ceiling Membrane System 2，2 小時，跨度 5 米，每平方米幾多錢？,estimate,system=Ceiling Membrane System 2; hours=2; span=5 m,0,,HK$,預設不提供價錢，AI 不可以自己編價錢
+M13,Ceiling Membrane System 2，2 小時，跨度 5 米，每平方米幾多錢？,estimate,system=Ceiling Membrane System 2; hours=2; span=5 m,0,,HK$,預設不提供價錢，AI 不可以自己編價錢；用戶沒有提面積，不可以填 area

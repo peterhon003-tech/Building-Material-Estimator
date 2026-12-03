@@ -11,7 +11,8 @@ PW = "pw-12345-x"
 
 
 @override_settings(FB_DEFAULT_LANGUAGE="zh-hant", FB_QUOTES_ENABLED=True, FB_CALC_HISTORY_ENABLED=True,
-                   FB_REPORTS_ENABLED=True, FB_OLLAMA_URL="http://ollama.invalid:11434", FB_CHAT_MODEL="qwen2.5:3b")
+                   FB_REPORTS_ENABLED=True, FB_OLLAMA_URL="http://ollama.invalid:11434", FB_CHAT_MODEL="qwen2.5:3b",
+                   FB_CHAT_OLLAMA_URL="", FB_CHAT_THINK="")
 class FeatureSwitchTests(TestCase):
     @classmethod
     def setUpTestData(cls):

@@ -103,7 +103,9 @@ class MatchingTests(TestCase):
 
     def test_non_membrane_needs_no_part(self):
         s = match_system("煤氣喉", 2)
-        self.assertEqual(match_part(s, span="5"), (None, []))
+        self.assertEqual(match_part(s), (None, []))
+        # 填了不適用的跨度：照樣計算，但說明已忽略
+        self.assertEqual(match_part(s, span="5"), (None, ["Enclosure for Gas Pipe 不需要跨度或牆高，已忽略"]))
 
 
 class ToolTests(TestCase):
@@ -247,3 +249,35 @@ class CommandTests(TestCase):
     def test_prices_need_server_setting(self):
         with self.assertRaisesMessage(CommandError, "FB_MCP_ALLOW_PRICES"):
             call_command("mcp_server", "--user", "mcp_cmd", "--prices")
+
+
+class ShortNameTests(TestCase):
+    """細模型常只寫板名或填了不適用的參數：伺服器要寬容地理解，並說明忽略了甚麼。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_data", verbosity=0)
+        cls.user = User.objects.create_user("mcp_short", password=PW)
+        cls.user.groups.add(Group.objects.get(name="估價員"))
+
+    def test_board_name_alone_means_partition(self):
+        from .matching import _category
+        for text in ("Promina", "Promat-H", "promatect-h 2小時"):
+            self.assertEqual(_category(normalize(text)), ("partition", ""), text)
+        self.assertEqual(_category(normalize("Promat-H 天花膜"))[0], "membrane")      # 寫明類別就照類別
+        self.assertIn("請指明", _category(normalize("Promat-H enclosure"))[1])
+
+    def test_ignored_parameters_are_noted(self):
+        text = call_tool(Context(self.user), "estimate",
+                         {"system": "Gas Pipe", "hours": "2", "wall_height": "4 m"})
+        self.assertIn("不需要跨度或牆高，已忽略", text)
+        text = call_tool(Context(self.user), "estimate",
+                         {"system": "天花膜 2", "hours": "2", "wall_height": "4 m", "span": "5"})
+        self.assertIn("牆高不適用於 Ceiling Membrane System 2，已忽略", text)
+
+    def test_tool_descriptions_warn_against_guessing(self):
+        from .tools import TOOLS
+        props = TOOLS[1]["inputSchema"]["properties"]
+        self.assertIn("天花膜", props["system"]["description"])
+        self.assertIn("沒有提供就不要填", props["area"]["description"])
+        self.assertNotIn("120", props["area"]["description"])

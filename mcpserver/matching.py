@@ -146,6 +146,9 @@ def _category(t):
     # 「enclosure for ceiling」和「ceiling membrane」都有 ceiling：別名已分開寫，這裏只處理含糊的 enclosure
     if not found and "enclosure" in t:
         return None, "請指明是 Enclosure for Ceiling 還是 Enclosure for Gas Pipe。"
+    # 只寫板名（例如「Promina」「Promat-H」）：只有間牆按板名分系統，當作間牆
+    if not found and any(w in t for words in PARTITION_BOARDS.values() for w in words):
+        return "partition", ""
     if len(found) > 1:
         return None, None
     return (found[0] if found else None), ""
@@ -227,6 +230,14 @@ def match_part(system, span="", wall_height="", stress=""):
     from estimator.services import PartitionInput, SpanInput
 
     notes = []
+    name = system.get_system_type_display()
+    if system.is_membrane and str(span or "").strip() and str(wall_height or "").strip():
+        notes.append(f"牆高不適用於 {name}，已忽略（只用跨度）")
+    if system.is_partition and str(span or "").strip() and str(wall_height or "").strip():
+        notes.append(f"跨度不適用於 {name}，已忽略（只用牆高）")
+    if not system.is_membrane and not system.is_partition and (str(span or "").strip()
+                                                              or str(wall_height or "").strip()):
+        notes.append(f"{name} 不需要跨度或牆高，已忽略")
     if system.is_membrane:
         mm = parse_length_mm(span or wall_height, "跨度")
         options = system.span_options()

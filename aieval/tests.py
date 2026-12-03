@@ -190,6 +190,8 @@ def final(text):
     return {"role": "assistant", "content": text}
 
 
+@override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_CHAT_OLLAMA_URL="", FB_CHAT_THINK="",
+                   FB_OLLAMA_URL="http://ollama.invalid:11434")
 class McpEvalTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -279,6 +281,13 @@ class McpEvalTests(TestCase):
         self.assertEqual(len(r.calls), mcp_eval.MAX_ROUNDS)
         self.assertIn("沒有寫出最後答案", r.error)
 
+    def test_alternative_tools_accepted(self):
+        r, _ = self.run_row([tool_reply("report_summary", {"report_no": "R00X00"}), final("找不到這份報告。")],
+                            expect_tool="search_reports|report_summary", expect_args="report_no=R00X00",
+                            must_include="")
+        self.assertTrue(r.tool_ok)
+        self.assertTrue(r.args_ok, r.arg_problems)
+
     def test_tool_schemas_match_tools(self):
         names = [t["function"]["name"] for t in mcp_eval.tool_schemas()]
         self.assertEqual(names, ["list_systems", "estimate", "search_reports", "report_summary"])
@@ -303,6 +312,7 @@ class McpEvalTests(TestCase):
                 call_command("evaluate_ai", "mcp", user="nobody", stdout=io.StringIO())
 
 
+@override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_CHAT_OLLAMA_URL="", FB_CHAT_THINK="")
 class ThinkOptionTests(TestCase):
     """會先思考的模型（qwen3.5 等）：FB_CHAT_THINK 控制是否思考；只有思考、沒有答案時清楚報錯。"""
 

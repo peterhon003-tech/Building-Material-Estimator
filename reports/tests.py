@@ -138,12 +138,14 @@ class TempPrivateDirMixin:
         # 測試不可以連接真正的 Ollama（Docker 內連得到，會令測試變慢及結果不定）；
         # 功能開關固定為開啟，不受 .env（例如 FB_REPORTS_ENABLED=0）影響
         override = override_settings(FB_PRIVATE_DIR=self.tmp, FB_OLLAMA_URL="http://ollama.invalid:11434",
-                                     FB_REPORT_SUMMARY=False, FB_REPORTS_ENABLED=self.REPORTS_ENABLED)
+                                     FB_REPORT_SUMMARY=False, FB_REPORTS_ENABLED=self.REPORTS_ENABLED,
+                                     FB_CHAT_MODEL="qwen2.5:3b", FB_CHAT_OLLAMA_URL="", FB_CHAT_THINK="")
         override.enable()
         self.addCleanup(override.disable)
 
 
-@override_settings(FB_OLLAMA_URL="http://ollama.test:11434", FB_EMBED_MODEL="bge-m3")
+@override_settings(FB_OLLAMA_URL="http://ollama.test:11434", FB_EMBED_MODEL="bge-m3", FB_CHAT_MODEL="qwen2.5:3b",
+                   FB_CHAT_OLLAMA_URL="", FB_CHAT_THINK="")
 class EmbeddingClientTests(TestCase):
     """不用真的 Ollama：模擬它的回覆。"""
 
