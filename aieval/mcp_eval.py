@@ -50,6 +50,7 @@ class McpResult:
     forbidden: list = field(default_factory=list)
     unsupported: list = field(default_factory=list)
     simplified: list = field(default_factory=list)
+    language_ok: bool = True              # 英文問題用英文回答；中文問題用中文回答
     answer: str = ""
     error: str = ""
     seconds: float = 0.0
@@ -58,7 +59,7 @@ class McpResult:
     @property
     def passed(self):
         return (not self.error and self.tool_ok is not False and self.args_ok is not False
-                and not self.extra_args and self.error_ok is not False
+                and not self.extra_args and self.error_ok is not False and self.language_ok
                 and self.facts_found == self.facts_total and not self.forbidden and not self.unsupported)
 
     def problems(self):
@@ -79,6 +80,8 @@ class McpResult:
             out.append("出現不應有的內容：" + "、".join(self.forbidden))
         if self.unsupported:
             out.append("沒有根據的數字：" + "、".join(self.unsupported))
+        if not self.language_ok:
+            out.append("回答語言和問題不同")
         return out
 
 
@@ -166,15 +169,22 @@ def same_value(key, expected, actual):
     return scoring.norm(expected) in scoring.norm(actual)
 
 
+def _required(name):
+    tool = next((t for t in tools.TOOLS if t["name"] == name), None)
+    return set(tool["inputSchema"].get("required", [])) if tool else set()
+
+
 def check_args(expected, calls):
-    """找最符合的一次呼叫；回傳 (全部正確?, 問題清單, 捏造的參數)。"""
+    """找最符合的一次呼叫；回傳 (全部正確?, 問題清單, 捏造的參數)。
+    必填參數（例如 search_reports 的 query）不算捏造：題目不一定寫明它的內容。"""
     if not calls:
         return False, ["沒有呼叫這個工具"], []
     best = None
     for call in calls:
         wrong = [k for k, v in expected.items() if not same_value(k, v, call.args.get(k))]
         extra = [f"{k}={v}" for k, v in call.args.items()
-                 if k not in expected and k not in HARMLESS_EXTRA and v not in (None, "", [], {})]
+                 if k not in expected and k not in HARMLESS_EXTRA and k not in _required(call.name)
+                 and v not in (None, "", [], {})]
         score = (len(wrong), len(extra))
         if best is None or score < best[0]:
             best = (score, call, wrong, extra)
@@ -221,6 +231,9 @@ def evaluate(row, ctx, model, timeout, system_prompt=True):
     res.unsupported = scoring.unsupported_numbers(res.answer, *evidence)
     if scoring.has_cjk(row["question"]):
         res.simplified = scoring.simplified_chars(res.answer)
+        res.language_ok = scoring.has_cjk(res.answer)
+    else:
+        res.language_ok = not scoring.mostly_cjk(res.answer)
     return res
 
 
@@ -240,13 +253,14 @@ def summary(results):
         ("數字全部有根據", sum(1 for r in ok if not r.unsupported), len(ok)),
         ("沒有出現不應有的內容", sum(1 for r in ok if not r.forbidden), len(ok)),
         ("中文問題用繁體回答", sum(1 for r in zh if not r.simplified), len(zh)),
+        ("回答語言和問題相同", sum(1 for r in ok if r.language_ok), len(ok)),
         ("AI 出錯／超時", sum(1 for r in results if r.error), total),
         ("全部通過", sum(1 for r in results if r.passed), total),
     ]
 
 
 CSV_HEADER = ["id", "passed", "problems", "tools_used", "args", "tool_errors", "tool_ok", "args_ok",
-              "extra_args", "error_ok", "facts", "missing", "unsupported_numbers", "simplified", "rounds",
+              "extra_args", "error_ok", "facts", "missing", "unsupported_numbers", "simplified", "language_ok", "rounds",
               "seconds", "question", "answer", "error"]
 
 
@@ -256,5 +270,6 @@ def csv_row(r):
             " | ".join(json.dumps(c.args, ensure_ascii=False) for c in r.calls),
             " | ".join(c.result[:200] for c in r.calls if c.is_error), yn[r.tool_ok], yn[r.args_ok],
             "、".join(r.extra_args), yn[r.error_ok], f"{r.facts_found}/{r.facts_total}" if r.facts_total else "",
-            "、".join(r.missing), "、".join(r.unsupported), "".join(r.simplified), r.rounds, r.seconds,
+            "、".join(r.missing), "、".join(r.unsupported), "".join(r.simplified), yn[r.language_ok], r.rounds,
+            r.seconds,
             r.question, r.answer, r.error]

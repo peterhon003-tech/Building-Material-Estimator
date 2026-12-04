@@ -49,6 +49,8 @@ class ScoringTests(TestCase):
         self.assertEqual(scoring.simplified_chars("只提供2小时的耐火时间"), ["时", "间"])
         self.assertIn("这", scoring.simplified_chars("这个系统"))
         self.assertEqual(scoring.simplified_chars("這個系統只有 2 小時"), [])
+        self.assertEqual(scoring.simplified_chars("矿物纤维"), ["矿", "纤", "维"])
+        self.assertEqual(scoring.simplified_chars("礦物纖維，溫度 830°C"), [])
 
     def test_parse_args(self):
         self.assertEqual(scoring.parse_args("system=Gas Pipe; hours=1"), {"system": "Gas Pipe", "hours": "1"})
@@ -287,6 +289,24 @@ class McpEvalTests(TestCase):
                             must_include="")
         self.assertTrue(r.tool_ok)
         self.assertTrue(r.args_ok, r.arg_problems)
+
+    def test_required_args_are_not_fabricated(self):
+        r, _ = self.run_row([tool_reply("search_reports", {"query": "岩棉 厚度", "report_no": "R00X00"}),
+                             final("找不到這份報告。")],
+                            expect_tool="search_reports", expect_args="report_no=R00X00", must_include="")
+        self.assertEqual(r.extra_args, [])
+
+    def test_answer_language_must_match_question(self):
+        en_q = "What materials do I need for Gas Pipe, 2 hours?"
+        args = {"system": "Gas Pipe", "hours": "2"}
+        r, _ = self.run_row([tool_reply("estimate", args), final("你需要以下材料：Promat 板、槽鐵。")],
+                            question=en_q, expect_args="system=Gas Pipe; hours=2")
+        self.assertFalse(r.language_ok)
+        self.assertIn("回答語言和問題不同", r.problems())
+        self.assertFalse(r.passed)
+        r, _ = self.run_row([tool_reply("estimate", args), final("You need Promat boards (Promat 板) and channels.")],
+                            question=en_q, expect_args="system=Gas Pipe; hours=2")
+        self.assertTrue(r.language_ok)
 
     def test_tool_schemas_match_tools(self):
         names = [t["function"]["name"] for t in mcp_eval.tool_schemas()]

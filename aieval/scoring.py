@@ -11,7 +11,8 @@ from decimal import Decimal, InvalidOperation
 # 常見而且只會在簡體出現的字（用來檢查答案有沒有用簡體）
 SIMPLIFIED_ONLY = set(
     "这个们时说为发对见实点经过还没让从门间问题东车长开关应该么样种动价钱块单总数据报录统类书义写电话机认识设请语读谁讲员"
-    "规则计号码钢热层际质务检测试验结论项围释输边达选择")
+    "规则计号码钢热层际质务检测试验结论项围释输边达选择"
+    "矿纤维铁丝胶页贴扩张墙锚钉条带护盖缝览币额级资讯术构筑")
 
 
 def to_traditional(text):
@@ -71,6 +72,14 @@ def is_refusal(text):
 
 def has_cjk(text):
     return bool(re.search(r"[㐀-鿿]", str(text or "")))
+
+
+def mostly_cjk(text):
+    """中文字比英文字多（用來檢查英文問題有沒有被用中文回答）。"""
+    text = str(text or "")
+    cjk = len(re.findall(r"[㐀-鿿]", text))
+    latin = len(re.findall(r"[A-Za-z]+", text))           # 英文按「字」計
+    return cjk > latin
 
 
 NUMBER_RE = re.compile(r"(?<![0-9.])\d+(?:,\d{3})*(?:\.\d+)?")
