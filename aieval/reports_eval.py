@@ -102,6 +102,41 @@ def find_sources(row):
     return sources, result.warning
 
 
+CLOSED_BOOK_PROMPT = {
+    "zh": "你是防火工程的助手。只憑你自己的知識回答，用繁體中文（香港），簡短。不知道就回答「不知道」，不要猜。",
+    "en": "You are a fire-protection assistant. Answer only from your own knowledge, briefly. "
+          "If you do not know, answer \"I don't know\". Do not guess.",
+}
+
+
+def evaluate_closed_book(row):
+    """閉卷：不給任何報告原文，只問問題。答得出關鍵資料 = 模型本身記得（可能早已見過這些報告），
+    用來判斷開卷評估的分數有多少是靠記憶。"""
+    res = ReportResult(id=row["id"], mode="closed", question=row["question"],
+                       expect_not_found=scoring.flag(row["expect_not_found"]))
+    lang = ai.answer_language(row["question"])
+    started = time.monotonic()
+    try:
+        text = ai.chat([{"role": "system", "content": CLOSED_BOOK_PROMPT[lang]},
+                        {"role": "user", "content": row["question"]}], temperature=0)
+    except ai.OllamaError as e:
+        res.error = str(e)
+    res.seconds = round(time.monotonic() - started, 1)
+    res.answer = ai.tidy(text, lang) if not res.error else ""
+    res.facts_found, res.facts_total, res.missing = scoring.check_facts(res.answer, row["must_include"])
+    return res
+
+
+def closed_book_summary(results):
+    rows = [r for r in results if r.facts_total and not r.expect_not_found and not r.error]
+    knew = [r for r in rows if r.facts_found == r.facts_total]
+    return [
+        ("沒有原文也答對（可能早已見過）", len(knew), len(rows)),
+        ("關鍵資料（逐項）", sum(r.facts_found for r in rows), sum(r.facts_total for r in rows)),
+        ("AI 出錯／超時", sum(1 for r in results if r.error), len(results)),
+    ], [r.id for r in knew]
+
+
 def evaluate(row, answer=True):
     mode = (row["mode"] or "search").lower()
     res = ReportResult(id=row["id"], mode=mode, question=row["question"],

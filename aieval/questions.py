@@ -10,7 +10,10 @@ REPORT_COLUMNS = ["id", "mode", "question", "report", "pages", "must_include", "
                   "expect_not_found", "note"]
 MCP_COLUMNS = ["id", "question", "expect_tool", "expect_args", "expect_error", "must_include",
                "must_not_include", "note"]
-DEFAULT_FILES = {"reports": "reports_questions.csv", "mcp": "mcp_questions.csv"}
+GENERAL_COLUMNS = ["id", "question", "must_include", "must_not_include", "min_chars", "note"]
+DEFAULT_FILES = {"reports": "reports_questions.csv", "mcp": "mcp_questions.csv",
+                 "general": "general_questions.csv"}
+COLUMNS = {"reports": REPORT_COLUMNS, "mcp": MCP_COLUMNS, "general": GENERAL_COLUMNS}
 
 
 class QuestionError(ValueError):
@@ -36,7 +39,7 @@ def read_text(path):
 
 
 def load(suite, path=None, ids=None):
-    columns = REPORT_COLUMNS if suite == "reports" else MCP_COLUMNS
+    columns = COLUMNS[suite]
     text = read_text(path or default_path(suite))
     reader = csv.DictReader(io.StringIO(text))
     header = [h.strip() for h in (reader.fieldnames or [])]

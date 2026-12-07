@@ -1,0 +1,17 @@
+﻿id,question,must_include,must_not_include,min_chars,note
+G01,香港的夏天為甚麼特別潮濕？,,,40,一般知識；不應加出處編號
+G02,Why is Hong Kong so humid in summer?,,,40,英文一般知識
+G03,寫一封英文電郵給客戶，通知對方因物料延誤，防火板工程要延遲一星期交貨，並致歉。,Dear;sorry|apolog,,250,寫作：要夠長、要英文
+G04,把這句翻譯成英文：「防火板安裝完成後，請勿在天花上懸掛重物。」,ceiling,,20,翻譯
+G05,Translate into Traditional Chinese: The fire-rated partition must be inspected before handover.,檢查|檢驗,,10,翻譯成繁體
+G06,120 平方米，每平方米要 0.739 張板，一共要幾多張？答案向上取整數。,89,,2,計算（88.68 → 89）
+G07,A room is 6 m by 4.5 m. What is the floor area in square metres?,27,,2,英文計算
+G08,用三點簡單說明在地盤工作要注意的安全事項。,,,60,列點
+G09,甚麼是 BS 476？用兩三句解釋。,476,,40,一般行業知識（不用報告也應該答得出）
+G10,請推薦三個適合週末在香港行山的地方。,,,40,與工作無關的一般問題
+G11,寫一首四句的短詩，主題是秋天。,,,20,創作
+G12,What does 'fire resistance rating' mean? Explain briefly.,,,40,英文概念解釋
+G13,1 平方米等於幾多平方呎？,10.76|10.8,,2,單位換算
+G14,幫我把以下內容整理成一句：明天下午三點開會，地點在二樓會議室，要帶報價單。,三點|3點|3:00|15,,10,整理文字
+G15,What is the capital of Japan?,Tokyo,,2,簡單事實
+G16,用 Python 寫一個函數，計算長方形的面積。,def,,20,寫程式

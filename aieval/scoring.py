@@ -7,6 +7,7 @@
 """
 import re
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 
 # 常見而且只會在簡體出現的字（用來檢查答案有沒有用簡體）
 SIMPLIFIED_ONLY = set(
@@ -15,10 +16,15 @@ SIMPLIFIED_ONLY = set(
     "矿纤维铁丝胶页贴扩张墙锚钉条带护盖缝览币额级资讯术构筑")
 
 
+@lru_cache(maxsize=1)
+def _converter():
+    from opencc import OpenCC
+    return OpenCC("s2hk")            # 建立一次就夠（每次建立要讀入字典，很慢）
+
+
 def to_traditional(text):
     try:
-        from opencc import OpenCC
-        return OpenCC("s2hk").convert(text)
+        return _converter().convert(text)
     except Exception:          # 沒有 opencc 時照用原文
         return text
 

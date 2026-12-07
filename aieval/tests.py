@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 from pathlib import Path
 from unittest import mock
@@ -454,3 +455,231 @@ class RefusalTests(TestCase):
         self.assertIn("Answer only what was asked", text)
         self.assertIn("several systems", text)
         self.assertIn("9. Use the earlier conversation", system_prompt("zh", chat=True))
+
+
+def fake_training_chat(messages, timeout=None, temperature=0.1, max_tokens=None):
+    """擬題目時回覆一條問題；擬答案時回覆有出處的答案。"""
+    system = messages[0]["content"]
+    if system.startswith("你協助") or system.startswith("You help build"):
+        return "問題：RHS span 4000 mm 是甚麼規定？" if "繁體" in system else "What is the RHS span 4000 mm rule?"
+    return "RHS 跨度最多 4000 mm [1]。"
+
+
+@override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_ANSWER_SOURCES=3)
+class TrainingDataTests(ReportTestData, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        for target, kw in (("reports.search.embed_query", {"side_effect": EmbeddingError("down")}),
+                           ("aieval.training.eval_pages", {"return_value": ([], [])}),
+                           ("reports.answer.chat", {"side_effect": fake_training_chat}),
+                           ("reports.embeddings.installed_models", {"return_value": ["qwen2.5:3b"]})):
+            p = mock.patch(target, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_eval_pages_are_excluded(self):
+        from aieval import training
+        chunk = self.report.chunks.order_by("page_no").last()
+        self.assertTrue(training.excluded(chunk, [(["R23D34"], {str(chunk.page_no)})]))
+        self.assertFalse(training.excluded(chunk, [(["R23D34"], {"999"})]))
+        self.assertFalse(training.excluded(chunk, [(["R99Z99"], {str(chunk.page_no)})]))
+
+    def test_short_or_garbage_chunks_are_not_used(self):
+        from aieval import training
+        chunk = self.report.chunks.first()
+        chunk.text = "x" * 50
+        self.assertFalse(training.usable(chunk))
+        chunk.text = "|" * 300
+        self.assertFalse(training.usable(chunk))
+        chunk.text = "RHS span up to 4000 mm. " * 12
+        self.assertTrue(training.usable(chunk))
+
+    def test_export_then_build(self):
+        from reports.models import ReportChunk
+        ReportChunk.objects.filter(report=self.report).update(
+            text="Board thickness 20 mm. RHS span up to 4000 mm. Stud spacing 610 mm centres. " * 4)
+        out = io.StringIO()
+        call_command("export_training_data", count=4, not_found=0.5, out=self.tmp, stdout=out)
+        text = out.getvalue()
+        self.assertIn("完成：4 條", text)
+        review = next(Path(self.tmp).glob("*_review.csv"))
+        context = next(Path(self.tmp).glob("*_context.jsonl"))
+        import csv as _csv
+        rows = list(_csv.DictReader(io.StringIO(review.read_text(encoding="utf-8-sig"))))
+        self.assertEqual(len(rows), 4)
+        answer_rows = [r for r in rows if r["kind"] == "answer"]
+        nf_rows = [r for r in rows if r["kind"] == "not_found"]
+        self.assertEqual((len(answer_rows), len(nf_rows)), (2, 2))
+        self.assertTrue(answer_rows[0]["question"].startswith("RHS") or answer_rows[0]["question"].startswith("What"))
+        self.assertNotIn("問題：", answer_rows[0]["question"])
+        self.assertIn("4000 mm [1]", answer_rows[0]["draft_answer"])
+        self.assertEqual(nf_rows[0]["draft_answer"] in ("報告中找不到相關資料。",
+                                                         "The reports do not contain this information."), True)
+        # 核對：第一條改答案，第二條不批准，「找不到」兩條批准
+        rows[0]["approved"], rows[0]["final_answer"] = "Y", "最多 4000 mm [1]。"
+        for r in nf_rows:
+            r["approved"] = "y"
+        reviewed = Path(self.tmp) / "reviewed.csv"
+        with open(reviewed, "w", newline="", encoding="utf-8-sig") as f:
+            w = _csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+            w.writeheader()
+            w.writerows(rows)
+        out = io.StringIO()
+        call_command("build_training_data", review=str(reviewed), context=str(context), stdout=out)
+        self.assertIn("訓練 3 條、驗證 0 條", out.getvalue())
+        lines = (Path(self.tmp) / "train.jsonl").read_text(encoding="utf-8").splitlines()
+        data = [json.loads(l)["messages"] for l in lines]
+        self.assertTrue(all([m["role"] for m in d] == ["system", "user", "assistant"] for d in data))
+        self.assertIn("Sources:", data[0][1]["content"])
+        self.assertIn("最多 4000 mm [1]。", [d[2]["content"] for d in data])
+
+    def test_build_needs_approved_rows(self):
+        from aieval import training
+        with self.assertRaisesMessage(training.BuildError, "approved"):
+            training.build([{"id": "T0001", "approved": ""}], [])
+
+    def test_edited_question_replaces_question_only(self):
+        from aieval import training
+        ctx = [{"id": "T0001", "kind": "answer", "lang": "zh", "question": "舊問題",
+                "messages": [{"role": "system", "content": "rules"},
+                             {"role": "user", "content": "Sources:\n[1] ...\n\nQuestion: 舊問題"}]}]
+        train, val, skipped = training.build(
+            [{"id": "T0001", "approved": "Y", "question": "新問題", "final_answer": "答案 [1]"}], ctx)
+        self.assertEqual(train[0]["messages"][1]["content"], "Sources:\n[1] ...\n\nQuestion: 新問題")
+        self.assertEqual(train[0]["messages"][2]["content"], "答案 [1]")
+
+
+@override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_ANSWER_SOURCES=3)
+class LeakAndClosedBookTests(ReportTestData, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.report = self.make_report()
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+        p = mock.patch("reports.search.embed_query", side_effect=EmbeddingError("down"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_eval_answer_pages_are_removed_from_sources(self):
+        from aieval import training
+        sources, removed = training.sources_for("RHS span 4000 mm R23D34-1A", [])
+        pages_seen = {s.page_no for s in sources}
+        self.assertIn(3, pages_seen)
+        sources, removed = training.sources_for("RHS span 4000 mm R23D34-1A", [(["R23D34"], {"3"})])
+        self.assertNotIn(3, {s.page_no for s in sources})
+        self.assertEqual(removed, 1)
+        self.assertEqual([s.number for s in sources], list(range(1, len(sources) + 1)))   # 重新編號
+
+    def test_find_leaks_from_meta_and_old_files(self):
+        from aieval import training
+        pages = [(["R22F02-2A"], {"7"})]
+        new = {"id": "T0001", "sources": [{"report_no": "R22F02-2A", "title": "", "original_name": "", "page": 7}]}
+        old = {"id": "T0002", "messages": [{"role": "system", "content": "x"},
+                                           {"role": "user", "content": "Sources:\n\n[1] Report R22F02-2A (Wall), "
+                                                                       "page 7\n<<<\n...\n>>>\n\n[2] Report 2023FE0315, page 3"}]}
+        clean = {"id": "T0003", "sources": [{"report_no": "R22F02-2A", "title": "", "original_name": "", "page": 8}]}
+        leaks = training.find_leaks([new, old, clean], pages)
+        self.assertEqual([l[0] for l in leaks], ["T0001", "T0002"])
+
+    def test_build_command_warns_and_drops_leaks(self):
+        ctx = [{"id": "T0001", "kind": "answer", "lang": "zh", "question": "q1",
+                "messages": [{"role": "system", "content": "r"}, {"role": "user", "content": "Question: q1"}],
+                "sources": [{"report_no": "R22F02-2A", "title": "", "original_name": "", "page": 7}]},
+               {"id": "T0002", "kind": "answer", "lang": "zh", "question": "q2",
+                "messages": [{"role": "system", "content": "r"}, {"role": "user", "content": "Question: q2"}],
+                "sources": [{"report_no": "R22F02-2A", "title": "", "original_name": "", "page": 8}]}]
+        context = Path(self.tmp) / "c.jsonl"
+        context.write_text("\n".join(json.dumps(c, ensure_ascii=False) for c in ctx), encoding="utf-8")
+        review = Path(self.tmp) / "r.csv"
+        review.write_text("id,approved,question,final_answer,draft_answer\nT0001,Y,,a1 [1],\nT0002,Y,,a2 [1],\n",
+                          encoding="utf-8-sig")
+        with mock.patch("aieval.training.eval_pages", return_value=([(["R22F02-2A"], {"7"})], [])):
+            out = io.StringIO()
+            call_command("build_training_data", review=str(review), context=str(context), stdout=out)
+            self.assertIn("T0001：R22F02-2A 第 7 頁", out.getvalue())
+            self.assertIn("訓練 2 條", out.getvalue())
+            out = io.StringIO()
+            call_command("build_training_data", review=str(review), context=str(context), drop_leaks=True, stdout=out)
+            self.assertIn("已略過這 1 條", out.getvalue())
+            self.assertIn("訓練 1 條", out.getvalue())
+
+    def test_closed_book(self):
+        path = write_csv(REPORT_HEADER + "R01,search,R23D34-1A 的 RHS 最大跨度？,R23D34,3,4000,,0,\n"
+                         "R02,search,板厚多少？,R23D34,3,20 mm,,0,\n")
+        sent = []
+
+        def fake_chat(messages, timeout=None, temperature=0.1, max_tokens=None):
+            sent.append(messages)
+            return "最大 4000 mm。" if "RHS" in messages[-1]["content"] else "不知道"
+
+        out = io.StringIO()
+        with mock.patch("reports.answer.chat", side_effect=fake_chat), \
+                mock.patch("reports.embeddings.installed_models", return_value=["qwen2.5:3b"]):
+            call_command("evaluate_ai", "reports", questions=path, closed_book=True, out=self.tmp, stdout=out)
+        text = out.getvalue()
+        self.assertIn("閉卷測試", text)
+        self.assertIn("1/2 = 50%", text)
+        self.assertIn("沒有原文也答對的題目：R01", text)
+        self.assertEqual(len(sent[0]), 2)                       # 只有規則和問題
+        self.assertNotIn("Sources", sent[0][1]["content"])
+        self.assertTrue(list(Path(self.tmp).glob("*_closedbook_qwen2.5-3b.csv")))
+
+
+GENERAL_HEADER = "id,question,must_include,must_not_include,min_chars,note\n"
+
+
+@override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_CHAT_OLLAMA_URL="", FB_CHAT_THINK="")
+class GeneralEvalTests(TestCase):
+    def run_row(self, reply, **kw):
+        from aieval import general_eval
+        row = {"id": "G01", "question": "香港的夏天為甚麼特別潮濕？", "must_include": "", "must_not_include": "",
+               "min_chars": "20", "note": ""}
+        row.update(kw)
+        with mock.patch("reports.answer.chat", return_value=reply) as spy:
+            r = general_eval.evaluate(row)
+        return r, spy
+
+    def test_normal_answer_passes_without_rules_or_sources(self):
+        r, spy = self.run_row("因為夏天吹東南季候風，從海洋帶來大量水氣，所以空氣濕度很高。")
+        self.assertTrue(r.passed, r.problems())
+        messages = spy.call_args.args[0]
+        self.assertEqual([m["role"] for m in messages], ["user"])      # 不加 Fireboard 規則、不給原文
+
+    def test_forgetting_signs(self):
+        r, _ = self.run_row("報告中找不到相關資料。")
+        self.assertTrue(r.not_found)
+        self.assertFalse(r.passed)
+        r, _ = self.run_row("因為季候風 [1]，濕度很高，水氣很多很多 [2]。")
+        self.assertTrue(r.citations)
+        self.assertIn("加了出處編號 [n]", r.problems())
+        r, _ = self.run_row("季候風。")
+        self.assertTrue(r.too_short)
+        r, _ = self.run_row("因为夏天吹东南季候风，这个时候空气湿度很高，所以很潮湿。")
+        self.assertIn("这", r.simplified)
+
+    def test_language_and_facts(self):
+        r, _ = self.run_row("日本的首都是東京。", id="G15", question="What is the capital of Japan?",
+                            must_include="Tokyo", min_chars="2")
+        self.assertFalse(r.language_ok)
+        self.assertEqual(r.missing, ["Tokyo"])
+        r, _ = self.run_row("必須在移交前檢查防火間牆。", id="G05", min_chars="5",
+                            question="Translate into Traditional Chinese: The partition must be inspected.",
+                            must_include="檢查|檢驗")
+        self.assertTrue(r.passed, r.problems())                         # 翻譯成中文：中文答案是對的
+
+    def test_command(self):
+        path = write_csv(GENERAL_HEADER + "G15,What is the capital of Japan?,Tokyo,,2,\n")
+        out = io.StringIO()
+        tmp = tempfile.mkdtemp()
+        with mock.patch("reports.answer.chat", return_value="The capital of Japan is Tokyo."), \
+                mock.patch("reports.embeddings.installed_models", return_value=["qwen2.5:3b"]):
+            call_command("evaluate_ai", "general", general_questions=path, out=tmp, stdout=out)
+        self.assertIn("一般能力", out.getvalue())
+        self.assertIn("全部通過", out.getvalue())
+        self.assertTrue(list(Path(tmp).glob("*_general_qwen2.5-3b.csv")))
+
+    def test_default_general_file_loads(self):
+        self.assertGreaterEqual(len(questions.load("general")), 15)

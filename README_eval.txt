@@ -57,6 +57,13 @@ AI 評估（量度 AI 答得準不準）
        docker compose exec web python manage.py evaluate_ai reports --chat-url http://192.168.0.67:11434 --model qwen3.5:4b
    「會先思考」的模型（qwen3.5、deepseek-r1）：建議加 --think off（關閉思考，否則可能沒有答案或超時）；
    想比較思考開／關，可各做一次（--think off／--think on --timeout 180）。
+   閉卷測試（不給任何原文，只問問題）：看模型本身記得多少。
+       docker compose exec web python manage.py evaluate_ai reports --closed-book --model qwen2.5:3b
+   「沒有原文也答對」多 → 開卷分數有部分靠記憶或常識；微調後這個數字明顯上升 → 可能記住了報告內容。
+   一般能力（和報告無關的常識、寫作、翻譯、計算；不加 Fireboard 規則、不給原文）：
+       docker compose exec web python manage.py evaluate_ai general --model qwen2.5:3b
+   用來檢查微調後有沒有「忘記」原有能力：微調前後各做一次比較。遺忘的跡象：一般問題也加 [1]、
+   答「找不到」、答案變得很短、英文問題用中文答。題目檔：evaluation\general_questions.csv
 5. 只做某幾題：
        docker compose exec web python manage.py evaluate_ai reports --ids R03,R14,N01
 
