@@ -59,7 +59,7 @@ class HistoryTests(TestCase):
     def test_no_record_without_result(self):
         self.client.force_login(self.est)
         self.client.get(reverse("calculator"))
-        self.client.get(reverse("calculator"), {"brand": "DURASTEEL", "system_type": "1", "hours": "2"})
+        self.client.get(reverse("calculator"), {"brand": "DURASTEEL", "system_type": "4", "hours": "2"})
         self.assertFalse(CalcRecord.objects.exists())
 
     def test_snapshot_not_changed_by_later_price_update(self):
