@@ -16,7 +16,7 @@ rem    can be mis-read by cmd.exe
 rem ============================================================
 
 rem ---------- Settings ----------
-set "BACKUP_DIR=C:\fireboard_backup"
+set "BACKUP_DIR=C:\fireboard_backup_test"
 set "DAILY_KEEP=14"
 set "MONTHLY_KEEP=400"
 rem Optional second copy, e.g. \\NAS\backup\fireboard  (leave empty to skip)
