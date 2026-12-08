@@ -79,10 +79,19 @@ class MatchingTests(TestCase):
             match_system("防火門", 2)
 
     def test_gas_pipe_and_ceiling_enclosure(self):
-        self.assertEqual(self.sys("煤氣喉", 1), ("Enclosure for Gas Pipe", 1))
-        self.assertEqual(self.sys("Enclosure for Ceiling", "1 hour"), ("Enclosure for Ceiling", 1))
+        self.assertEqual(self.sys("煤氣喉", 1, "Promat"), ("Enclosure for Gas Pipe", 1))
+        self.assertEqual(self.sys("Promat Enclosure for Ceiling", "1 hour"), ("Enclosure for Ceiling", 1))
         with self.assertRaisesMessage(MatchError, "Enclosure for Ceiling 還是 Enclosure for Gas Pipe"):
             match_system("enclosure", 1)
+
+    def test_two_brands_ask_which(self):
+        # Promat 和 Durasteel 都有 Enclosure：沒有寫品牌就要求指明，不會自己猜
+        with self.assertRaisesMessage(MatchError, "請指明品牌：Durasteel、Promat"):
+            match_system("煤氣喉", 2)
+        s = match_system("煤氣喉", 2, "Durasteel")
+        self.assertEqual((s.brand, s.system_type, s.fire_rating_hours), ("DURASTEEL", 3, 2))
+        self.assertEqual(match_system("杜拉鋼 天花 enclosure", 4).brand, "DURASTEEL")
+        self.assertEqual(match_system("天花膜 4", 4).brand, "PROMAT")       # 只有 Promat 有的系統不用指明
 
     def test_hidden_system_not_matched(self):
         FireSystem.objects.filter(system_type=6).update(active=False)
@@ -102,7 +111,7 @@ class MatchingTests(TestCase):
             match_part(s)
 
     def test_non_membrane_needs_no_part(self):
-        s = match_system("煤氣喉", 2)
+        s = match_system("煤氣喉", 2, "Promat")
         self.assertEqual(match_part(s), (None, []))
         # 填了不適用的跨度：照樣計算，但說明已忽略
         self.assertEqual(match_part(s, span="5"), (None, ["Enclosure for Gas Pipe 不需要跨度或牆高，已忽略"]))
@@ -126,7 +135,7 @@ class ToolTests(TestCase):
         self.assertNotIn("HK$", text)
 
     def test_prices_only_when_allowed_and_permitted(self):
-        args = {"system": "Gas Pipe", "hours": 2}
+        args = {"system": "Gas Pipe", "hours": 2, "brand": "Promat"}
         self.assertNotIn("HK$", call_tool(Context(self.estimator, allow_prices=False), "estimate", args))
         self.assertIn("HK$", call_tool(Context(self.estimator, allow_prices=True), "estimate", args))
         self.assertNotIn("HK$", call_tool(Context(self.plain, allow_prices=True), "estimate", args))
@@ -173,7 +182,7 @@ class ProtocolTests(TestCase):
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-             "params": {"name": "estimate", "arguments": {"system": "煤氣喉", "hours": "2"}}},
+             "params": {"name": "estimate", "arguments": {"system": "Promat 煤氣喉", "hours": "2"}}},
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
              "params": {"name": "estimate", "arguments": {"system": "防火門", "hours": "2"}}},
             on_call=lambda *a: calls.append(a),
@@ -234,7 +243,8 @@ class CommandTests(TestCase):
 
     def test_command_runs_and_logs(self):
         replies = self.run_command([{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                     "params": {"name": "estimate", "arguments": {"system": "煤氣喉", "hours": 1}}}],
+                                     "params": {"name": "estimate", "arguments": {"system": "煤氣喉", "hours": 1,
+                                                                                  "brand": "Promat"}}}],
                                    "--user", "mcp_cmd")
         self.assertFalse(replies[0]["result"]["isError"])
         log = ActivityLog.objects.get(action="mcp_tool")
@@ -269,7 +279,7 @@ class ShortNameTests(TestCase):
 
     def test_ignored_parameters_are_noted(self):
         text = call_tool(Context(self.user), "estimate",
-                         {"system": "Gas Pipe", "hours": "2", "wall_height": "4 m"})
+                         {"system": "Gas Pipe", "hours": "2", "wall_height": "4 m", "brand": "Promat"})
         self.assertIn("不需要跨度或牆高，已忽略", text)
         text = call_tool(Context(self.user), "estimate",
                          {"system": "天花膜 2", "hours": "2", "wall_height": "4 m", "span": "5"})
