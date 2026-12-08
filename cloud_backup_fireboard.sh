@@ -2,7 +2,8 @@
 # ============================================================
 #  Fire Board Estimator - encrypted copy of the backups to Google Drive (rclone)
 #
-#  backup_fireboard.sh makes the local backups (C:\fireboard_backup\daily, monthly).
+#  backup_fireboard.sh makes the local backups (/var/backups/fireboard/daily, monthly,
+#  on the WSL disk; a copy is also kept in C:\fireboard_backup).
 #  This script uploads them to Google Drive, ENCRYPTED by rclone ("crypt" remote):
 #  on Google Drive the names and contents are unreadable without your password.
 #
@@ -22,7 +23,7 @@ set -u
 
 # ---------- Settings ----------
 APP_DIR=/opt/fireboard
-BACKUP_DIR=/mnt/c/fireboard_backup      # same as in backup_fireboard.sh
+BACKUP_DIR=/var/backups/fireboard       # same as in backup_fireboard.sh (WSL disk, not C:)
 REMOTE=gdrive-crypt:fireboard            # encrypted remote + folder
 CLOUD_DAILY_KEEP=30d                     # daily backups kept on Google Drive
 CLOUD_MONTHLY_KEEP=400d                  # monthly backups kept on Google Drive

@@ -3,7 +3,7 @@
 
 運作方式
 --------
-  每小時 :05  backup_fireboard.sh      備份資料庫到 C:\fireboard_backup\daily（及 monthly）
+  每小時 :05  backup_fireboard.sh      備份資料庫到 /var/backups/fireboard（WSL 磁碟），再複製一份到 C:\fireboard_backup
   每小時 :15  cloud_backup_fireboard.sh 把新備份「加密」後上載到 Google Drive
   - Google Drive 上的檔名和內容都是亂碼，沒有你的加密密碼打不開。
   - Google Drive 保留：每日備份 30 天、每月備份 400 天（腳本開頭可改）。
@@ -64,7 +64,7 @@
 
 日常檢查
 --------
-  C:\fireboard_backup\backup.log 最後幾行應有：
+  sudo tail /var/backups/fireboard/backup.log 最後幾行應有：
     [cloud] [OK] Uploaded. Google Drive now has N daily backup(s).
   出現 [cloud] [FAILED]：多數是沒有網絡，或 Google 登入過期
   （例如改了 Google 密碼）。重新登入：
