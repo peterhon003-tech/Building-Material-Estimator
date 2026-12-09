@@ -38,6 +38,7 @@ class ReportResult:
     answer: str = ""
     sources: str = ""
     answered: bool = True                 # --no-answer 時只評估搜尋
+    group: str = ""                       # 題目檔的 group 欄（A / B / C），用來分組計分
 
     @property
     def facts_ok(self):
@@ -113,7 +114,7 @@ def evaluate_closed_book(row):
     """閉卷：不給任何報告原文，只問問題。答得出關鍵資料 = 模型本身記得（可能早已見過這些報告），
     用來判斷開卷評估的分數有多少是靠記憶。"""
     res = ReportResult(id=row["id"], mode="closed", question=row["question"],
-                       expect_not_found=scoring.flag(row["expect_not_found"]))
+                       expect_not_found=scoring.flag(row["expect_not_found"]), group=row.get("group", ""))
     lang = ai.answer_language(row["question"])
     started = time.monotonic()
     try:
@@ -140,7 +141,8 @@ def closed_book_summary(results):
 def evaluate(row, answer=True):
     mode = (row["mode"] or "search").lower()
     res = ReportResult(id=row["id"], mode=mode, question=row["question"],
-                       expect_not_found=scoring.flag(row["expect_not_found"]), answered=answer)
+                       expect_not_found=scoring.flag(row["expect_not_found"]), answered=answer,
+                       group=row.get("group", ""))
     keys = scoring.split_list(row["report"], "|")
     pages = set(scoring.split_list(row["pages"], "|"))
     started = time.monotonic()
@@ -204,9 +206,35 @@ def summary(results):
     return lines
 
 
+# 按組別計分（題目檔的 group 欄）。組別的意思見 README_eval.txt
+GROUP_NAMES = {"A": "A 完全未見過的報告", "B": "B 見過報告、未見過答案頁", "C": "C 找不到"}
+
+
+def group_summary(results, closed=False):
+    """[(組別名稱, [(項目, 數目, 總數), ...]), ...]；題目檔沒有 group 欄就回傳 []。"""
+    groups = sorted({r.group for r in results if r.group})
+    out = []
+    for g in groups:
+        rs = [r for r in results if r.group == g]
+        answerable = [r for r in rs if not r.expect_not_found]
+        if closed:
+            rows = [r for r in answerable if r.facts_total and not r.error]
+            lines = [("沒有原文也答對", sum(1 for r in rows if r.facts_ok), len(rows))]
+        else:
+            lines = [("全部通過", sum(1 for r in rs if r.passed), len(rs))]
+            with_report = [r for r in answerable if r.retrieval_ok is not None]
+            if with_report:
+                lines.append(("搜尋找到", sum(1 for r in with_report if r.retrieval_ok), len(with_report)))
+            if answerable and rs[0].answered:
+                lines.append(("有資料卻答找不到", sum(1 for r in answerable if r.not_found and not r.error),
+                              len(answerable)))
+        out.append((GROUP_NAMES.get(g, g), lines))
+    return out
+
+
 CSV_HEADER = ["id", "mode", "passed", "problems", "retrieval_ok", "rank", "cite_ok", "facts", "missing",
               "forbidden", "not_found", "expect_not_found", "general", "seconds", "warnings", "sources",
-              "question", "answer", "error"]
+              "question", "answer", "error", "group"]
 
 
 def csv_row(r):
@@ -215,4 +243,4 @@ def csv_row(r):
             yn[r.cite_ok], f"{r.facts_found}/{r.facts_total}" if r.facts_total else "",
             "、".join(r.missing), "、".join(r.forbidden), yn[r.not_found] if r.answered else "",
             yn[r.expect_not_found], yn[r.general] if r.answered else "", r.seconds,
-            "；".join(r.warnings), r.sources, r.question, r.answer, r.error]
+            "；".join(r.warnings), r.sources, r.question, r.answer, r.error, r.group]

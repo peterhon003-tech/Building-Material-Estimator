@@ -41,6 +41,7 @@ class Command(BaseCommand):
             raise CommandError(f"讀不到原文檔：{e}")
         # 檢查洩漏：已批准的資料，原文有沒有評估題目的答案頁
         pages, _ = training.eval_pages()
+        self.warn_missing_pages()
         approved_ids = {(r.get("id") or "").strip() for r in rows if training.approved(r.get("approved"))}
         leaks = training.find_leaks([c for c in contexts if c["id"] in approved_ids], pages)
         if leaks:
@@ -79,3 +80,10 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f"  略過 {s}"))
         if len(train) < 100:
             self.stdout.write(self.style.WARNING("  提示：少於 100 條，訓練效果可能不明顯，建議至少 200 條。"))
+
+    def warn_missing_pages(self):
+        ids = training.rows_without_pages()
+        if ids:
+            self.stdout.write(self.style.WARNING(
+                f"注意：評估題目 {', '.join(ids)} 寫了報告但沒有寫頁數，答案頁不會被排除，可能洩漏到訓練資料。"
+                "請在 evaluation/reports_questions.csv 的 pages 欄填上答案所在的頁數。"))

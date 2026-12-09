@@ -7,7 +7,7 @@ from pathlib import Path
 from django.conf import settings
 
 REPORT_COLUMNS = ["id", "mode", "question", "report", "pages", "must_include", "must_not_include",
-                  "expect_not_found", "note"]
+                  "expect_not_found", "note", "group"]      # group 可以沒有：A / B / C，見 README_eval.txt
 MCP_COLUMNS = ["id", "question", "expect_tool", "expect_args", "expect_error", "must_include",
                "must_not_include", "note"]
 GENERAL_COLUMNS = ["id", "question", "must_include", "must_not_include", "min_chars", "note"]

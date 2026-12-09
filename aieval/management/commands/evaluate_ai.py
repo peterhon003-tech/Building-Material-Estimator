@@ -101,7 +101,8 @@ class Command(BaseCommand):
             path = self.write_csv(out_dir / f"{stamp}_closedbook_{safe_model}.csv", reports_eval.CSV_HEADER,
                                   [reports_eval.csv_row(r) for r in results])
             lines, knew_ids = reports_eval.closed_book_summary(results)
-            self.report("閉卷測試（不給原文）", self.model_label(model), lines, results, path)
+            self.report("閉卷測試（不給原文）", self.model_label(model), lines, results, path,
+                        groups=reports_eval.group_summary(results, closed=True))
             if knew_ids:
                 self.stdout.write(f"  沒有原文也答對的題目：{', '.join(knew_ids)}"
                                   "（這些題目的開卷分數可能部分靠記憶或常識）")
@@ -119,7 +120,7 @@ class Command(BaseCommand):
             path = self.write_csv(out_dir / f"{stamp}_reports_{tag}.csv", reports_eval.CSV_HEADER,
                                   [reports_eval.csv_row(r) for r in results])
             self.report("測試報告 AI", self.model_label(model) if not opt["no_answer"] else "（只評估搜尋）",
-                        reports_eval.summary(results), results, path)
+                        reports_eval.summary(results), results, path, groups=reports_eval.group_summary(results))
 
         if suite in ("general", "all"):
             from aieval import general_eval
@@ -198,12 +199,17 @@ class Command(BaseCommand):
             writer.writerows(rows)
         return path
 
-    def report(self, title, model, lines, results, path):
+    def report(self, title, model, lines, results, path, groups=None):
         seconds = [r.seconds for r in results if not r.error]
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING(f"{title}（模型：{model}，{len(results)} 題）"))
         for label, n, total in lines:
             self.stdout.write(f"  {label:<20} {scoring.percent(n, total)}")
+        if groups:
+            self.stdout.write("  按組別：")
+            for name, glines in groups:
+                parts = "　".join(f"{label} {scoring.percent(n, total)}" for label, n, total in glines)
+                self.stdout.write(f"    {name:<16} {parts}")
         if seconds:
             self.stdout.write(f"  {'平均每題時間':<20} {sum(seconds) / len(seconds):.1f} 秒")
         self.stdout.write(f"  詳細結果：{path}")

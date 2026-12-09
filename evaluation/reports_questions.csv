@@ -1,32 +1,32 @@
-﻿id,mode,question,report,pages,must_include,must_not_include,expect_not_found,note
-R01,search,2023FE0315 天花膜報告的發出日期是哪一天？,2023FE0315,1,28 June 2023|28 JUNE 2023|2023年6月28日|2023-06-28,,0,封面
-R02,search,Promat 天花膜系統（Ceiling Membrane）最大跨度可以去到幾多米？,2023FE0315,2|3|4|5,6 m|6米|6 meters|6000,,0,
-R03,search,天花膜 System 1，跨度 5000 mm，RHS 最少要用甚麼尺寸？,2023FE0315,5,150;69;49500,,0,Table 1
-R04,search,天花膜 System 3（240 分鐘），跨度 6000 mm 要用甚麼 RHS？,2023FE0315,6,200;143;4.5,,0,Table 2
-R05,search,天花膜 System 1 和 System 2，跨度幾多以上要用 M12 螺栓？,2023FE0315,4|5,M12;5 m|5米|5 meters|5000,,0,
-R06,search,天花膜 System 3 跨度幾多以上要用 M12 螺栓固定端板？,2023FE0315,5,M12;4 m|4米|4 meters|4000,,0,
-R07,search,天花膜 System 1 的岩棉要幾厚、密度幾多？,2023FE0315,4|5,80;100,,0,
-R08,search,What is the maximum spacing between RHS members in the ceiling membrane system?,2023FE0315,4|5,1220,,0,英文問題
-R09,search,天花膜周邊槽鐵用甚麼膨脹螺栓？間距最大幾多？,2023FE0315,4|6,M6;600,,0,
-R10,search,天花膜的檢修口（access panel）最大可以幾大？,2023FE0315,6|9,1220;610,,0,
-R11,search,穿過天花膜的灑水喉最大直徑是多少？,2023FE0315,7|10,40,,0,
-R12,search,天花膜 vertical return 最高可以幾高？,2023FE0315,7|9,2.5,,0,
-R13,search,天花膜 120 分鐘系統的 RHS 熱膨脹預留是多少 mm/m？,2023FE0315,7|8,10.7,,0,
-R14,search,R22F02-2A 的 Promat-H 間牆最高可以做到幾高？,R22F02-2A,7,7.7|7700,,0,文字 PDF
-R15,search,240 分鐘 Promat-H 間牆，100x50 stud 厚 1.0 mm（屈服強度 350 N/mm²），最高牆高是多少？,R22F02-2A,7,5100|5.1 m,,0,Table 4.1.1
-R16,search,R22F02-2A 間牆高 6000 mm 要預留幾多膨脹位？,R22F02-2A,7,36,150分鐘;150 minutes,0,Table 4.1.3；不可以說成 150 分鐘系統（是 240 分鐘）
-R17,search,R22F02-2A 的主要測試證據 PSB 54S063082 的完整性和隔熱時間是多少？,R22F02-2A,5|8,260;235,,0,
-R18,search,R22F02-2A 報告的覆核日期是甚麼時候？,R22F02-2A,1,2027,,0,
-R19,search,R22F02-1A 120 分鐘 Promat-H 間牆的岩棉要求是甚麼？,R22F02-1A,7|9|11,75;100,,0,掃描 PDF（OCR）
-R20,search,R22F02-1A 引用的 PSB 54S053839 測試，完整性和隔熱各達到幾多分鐘？,R22F02-1A,5|8,261;148,,0,掃描 PDF（OCR）
-R21,search,Promina 60 間牆（R21M15-2A）最高可以做幾高？,R21M15-2A,6|7,7 m|7米|7 meters|7000,7.7;12米;12 m,0,掃描 PDF；不可以答 7.7
-R22,search,RED 測試報告 R06L23 的 Promina 60 間牆達到幾多分鐘？,R21M15-2A|R22F02-1A,5|7|8,125|120,,0,OCR 掃描；第 5 頁 125 分鐘，第 7 頁寫 achieved 120 minutes，兩個都接受
-R23,search,Promina 60 板的密度是多少？,R21M15-2A,7,950,,0,掃描 PDF
-R24,search,1 小時 Promina 60 E&M 包覆系統的評估報告編號是甚麼？,R23D34-1A|Report.pdf|Enclosure.pdf,,R23D34-1A,,0,掃描圖則，OCR 質素差
-R25,search,4 小時 Promatect-H 機電包覆（E&M enclosure）用甚麼板、幾厚？,R22C10-1A|Report.pdf|Enclosure.pdf,,20,,0,掃描圖則，OCR 質素差
-N01,search,Promatect-H 9mm 板每張幾多錢？,,,,HK$,1,報告沒有價錢，應答找不到
-N02,search,報告有沒有提到防火門的耐火時間？,,,,,1,報告沒有防火門
-N03,search,這些報告有沒有 Knauf 品牌的系統？,,,,,1,沒有 Knauf
-N04,search,天花膜系統的保養期是多少年？,,,,,1,報告沒有保養期
-C01,chat,總結 2023FE0315,2023FE0315,,120;240;6,,0,對話頁總結（用摘要）
-C02,chat,比較 R22F02-1A 和 R22F02-2A,R22F02-1A|R22F02-2A,,120;240,,0,對話頁比較
+﻿id,mode,question,report,pages,must_include,must_not_include,expect_not_found,note,group
+R01,search,2023FE0315 天花膜報告的發出日期是哪一天？,2023FE0315,1,28 June 2023|28 JUNE 2023|2023年6月28日|2023-06-28,,0,封面,A
+R02,search,Promat 天花膜系統（Ceiling Membrane）最大跨度可以去到幾多米？,2023FE0315,2|3|4|5,6 m|6米|6 meters|6000,,0,,A
+R03,search,天花膜 System 1，跨度 5000 mm，RHS 最少要用甚麼尺寸？,2023FE0315,5,150;69;49500,,0,Table 1,A
+R04,search,天花膜 System 3（240 分鐘），跨度 6000 mm 要用甚麼 RHS？,2023FE0315,6,200;143;4.5,,0,Table 2,A
+R05,search,天花膜 System 1 和 System 2，跨度幾多以上要用 M12 螺栓？,2023FE0315,4|5,M12;5 m|5米|5 meters|5000,,0,,A
+R06,search,天花膜 System 3 跨度幾多以上要用 M12 螺栓固定端板？,2023FE0315,5,M12;4 m|4米|4 meters|4000,,0,,A
+R07,search,天花膜 System 1 的岩棉要幾厚、密度幾多？,2023FE0315,4|5,80;100,,0,,A
+R08,search,What is the maximum spacing between RHS members in the ceiling membrane system?,2023FE0315,4|5,1220,,0,英文問題,A
+R09,search,天花膜周邊槽鐵用甚麼膨脹螺栓？間距最大幾多？,2023FE0315,4|6,M6;600,,0,,A
+R10,search,天花膜的檢修口（access panel）最大可以幾大？,2023FE0315,6|9,1220;610,,0,,A
+R11,search,穿過天花膜的灑水喉最大直徑是多少？,2023FE0315,7|10,40,,0,,A
+R12,search,天花膜 vertical return 最高可以幾高？,2023FE0315,7|9,2.5,,0,,A
+R13,search,天花膜 120 分鐘系統的 RHS 熱膨脹預留是多少 mm/m？,2023FE0315,7|8,10.7,,0,,A
+R14,search,R22F02-2A 的 Promat-H 間牆最高可以做到幾高？,R22F02-2A,7,7.7|7700,,0,文字 PDF,B
+R15,search,240 分鐘 Promat-H 間牆，100x50 stud 厚 1.0 mm（屈服強度 350 N/mm²），最高牆高是多少？,R22F02-2A,7,5100|5.1 m,,0,Table 4.1.1,B
+R16,search,R22F02-2A 間牆高 6000 mm 要預留幾多膨脹位？,R22F02-2A,7,36,150分鐘;150 minutes,0,Table 4.1.3；不可以說成 150 分鐘系統（是 240 分鐘）,B
+R17,search,R22F02-2A 的主要測試證據 PSB 54S063082 的完整性和隔熱時間是多少？,R22F02-2A,5|8,260;235,,0,,B
+R18,search,R22F02-2A 報告的覆核日期是甚麼時候？,R22F02-2A,1,2027,,0,,B
+R19,search,R22F02-1A 120 分鐘 Promat-H 間牆的岩棉要求是甚麼？,R22F02-1A,7|9|11,75;100,,0,掃描 PDF（OCR）,B
+R20,search,R22F02-1A 引用的 PSB 54S053839 測試，完整性和隔熱各達到幾多分鐘？,R22F02-1A,5|8,261;148,,0,掃描 PDF（OCR）,B
+R21,search,Promina 60 間牆（R21M15-2A）最高可以做幾高？,R21M15-2A,6|7,7 m|7米|7 meters|7000,7.7;12米;12 m,0,掃描 PDF；不可以答 7.7,B
+R22,search,RED 測試報告 R06L23 的 Promina 60 間牆達到幾多分鐘？,R21M15-2A|R22F02-1A,5|7|8,125|120,,0,OCR 掃描；第 5 頁 125 分鐘，第 7 頁寫 achieved 120 minutes，兩個都接受,B
+R23,search,Promina 60 板的密度是多少？,R21M15-2A,7,950,,0,掃描 PDF,B
+R24,search,1 小時 Promina 60 E&M 包覆系統的評估報告編號是甚麼？,R23D34-1A|Report.pdf|Enclosure.pdf,7,R23D34-1A,,0,掃描圖則，OCR 質素差,B
+R25,search,4 小時 Promatect-H 機電包覆（E&M enclosure）用甚麼板、幾厚？,R22C10-1A|Report.pdf|Enclosure.pdf,1,20,,0,掃描圖則，OCR 質素差,B
+N01,search,Promatect-H 9mm 板每張幾多錢？,,,,HK$,1,報告沒有價錢，應答找不到,C
+N02,search,報告有沒有提到防火門的耐火時間？,,,,,1,報告沒有防火門,C
+N03,search,這些報告有沒有 Knauf 品牌的系統？,,,,,1,沒有 Knauf,C
+N04,search,天花膜系統的保養期是多少年？,,,,,1,報告沒有保養期,C
+C01,chat,總結 2023FE0315,2023FE0315,,120;240;6,,0,對話頁總結（用摘要）,A
+C02,chat,比較 R22F02-1A 和 R22F02-2A,R22F02-1A|R22F02-2A,,120;240,,0,對話頁比較,B

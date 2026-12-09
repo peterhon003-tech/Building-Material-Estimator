@@ -80,6 +80,21 @@ class QuestionFileTests(TestCase):
         self.assertGreaterEqual(len(questions.load("reports")), 20)
         self.assertGreaterEqual(len(questions.load("mcp")), 10)
 
+    def test_group_column_is_optional(self):
+        path = write_csv(REPORT_HEADER + "R01,search,問題一,R1,3,a,,0,\n")
+        self.assertEqual(questions.load("reports", path)[0]["group"], "")
+        path = write_csv(REPORT_HEADER.rstrip("\n") + ",group\nR01,search,問題一,R1,3,a,,0,,A\n")
+        self.assertEqual(questions.load("reports", path)[0]["group"], "A")
+
+    def test_default_report_questions_have_pages_and_groups(self):
+        # 搜尋題目沒有頁數 = 答案頁不會被排除，會洩漏到訓練資料（曾經發生：R24、R25）
+        from aieval import training
+        self.assertEqual(training.rows_without_pages(), [])
+        rows = questions.load("reports")
+        self.assertTrue(all(r["group"] in ("A", "B", "C") for r in rows))
+        self.assertEqual({r["id"] for r in rows if r["group"] == "C"},
+                         {r["id"] for r in rows if scoring.flag(r["expect_not_found"])})
+
 
 @override_settings(FB_CHAT_MODEL="qwen2.5:3b", FB_ANSWER_SOURCES=3)
 class ReportEvalTests(ReportTestData, TestCase):
@@ -457,11 +472,18 @@ class RefusalTests(TestCase):
         self.assertIn("9. Use the earlier conversation", system_prompt("zh", chat=True))
 
 
+QUESTION_VARIANTS = ["RHS span 4000 mm 是甚麼規定？", "Board thickness 20 mm 用甚麼板？", "Stud spacing 610 mm 是甚麼？",
+                     "RHS 跨度上限是多少？"]
+_asked = []
+
+
 def fake_training_chat(messages, timeout=None, temperature=0.1, max_tokens=None):
-    """擬題目時回覆一條問題；擬答案時回覆有出處的答案。"""
+    """擬題目時回覆一條（每次不同的）問題；擬答案時回覆有出處的答案。"""
     system = messages[0]["content"]
     if system.startswith("你協助") or system.startswith("You help build"):
-        return "問題：RHS span 4000 mm 是甚麼規定？" if "繁體" in system else "What is the RHS span 4000 mm rule?"
+        _asked.append(1)
+        q = QUESTION_VARIANTS[(len(_asked) - 1) % len(QUESTION_VARIANTS)]
+        return ("問題：" + q) if "繁體" in system else f"What is rule number {len(_asked)} for RHS span 4000 mm?"
     return "RHS 跨度最多 4000 mm [1]。"
 
 
@@ -487,6 +509,31 @@ class TrainingDataTests(ReportTestData, TestCase):
         self.assertFalse(training.excluded(chunk, [(["R23D34"], {"999"})]))
         self.assertFalse(training.excluded(chunk, [(["R99Z99"], {str(chunk.page_no)})]))
 
+    def test_bad_questions_are_dropped(self):
+        from aieval import training
+        for bad in ("這段文字沒有提供防火測試報告的具體數據，因此無法提出問題。", "SKIP",
+                    "防火工程測試報告的編號為何？答案是：23D34-1A。", "天花膜最大跨度",
+                    "The passage does not contain any numbers?"):
+            self.assertEqual(training.clean_question(bad, "zh"), "", bad)
+        self.assertEqual(training.clean_question("問題：天花膜最大跨度是多少？", "zh"), "天花膜最大跨度是多少？")
+        self.assertEqual(training.clean_question("What is the maximum RHS span?", "en"), "What is the maximum RHS span?")
+
+    def test_similar_questions(self):
+        from aieval import training
+        seen = [scoring.norm("天花膜 System 3 的槽鋼最少要幾厚？")]
+        self.assertTrue(training.too_similar("天花膜 System 3 的槽鋼最少要多厚？", seen))
+        self.assertFalse(training.too_similar("Promina 間牆的岩棉密度是多少？", seen))
+
+    def test_not_found_questions_read_naturally(self):
+        from aieval import training
+        with mock.patch("aieval.training.search") as fake_search:
+            fake_search.return_value.hits = []
+            items = training.not_found_items(1, 6, 1, [])
+        self.assertEqual(len(items), 6)
+        for item in items:
+            self.assertTrue(item.question.endswith("？") or item.question.endswith("?"), item.question)
+            self.assertNotIn("{s}", item.question)
+
     def test_short_or_garbage_chunks_are_not_used(self):
         from aieval import training
         chunk = self.report.chunks.first()
@@ -496,6 +543,10 @@ class TrainingDataTests(ReportTestData, TestCase):
         self.assertFalse(training.usable(chunk))
         chunk.text = "RHS span up to 4000 mm. " * 12
         self.assertTrue(training.usable(chunk))
+        chunk.text = "This report shall not be reproduced without prior written approval. Logo use is restricted. " * 4
+        self.assertFalse(training.usable(chunk))                # 法律聲明、沒有數字
+        chunk.text = "Figure 13: System 3 ceiling membrane section view. Drawing not to scale. " * 5
+        self.assertFalse(training.usable(chunk))                # 圖片標題、沒有數字
 
     def test_export_then_build(self):
         from reports.models import ReportChunk
@@ -513,7 +564,7 @@ class TrainingDataTests(ReportTestData, TestCase):
         answer_rows = [r for r in rows if r["kind"] == "answer"]
         nf_rows = [r for r in rows if r["kind"] == "not_found"]
         self.assertEqual((len(answer_rows), len(nf_rows)), (2, 2))
-        self.assertTrue(answer_rows[0]["question"].startswith("RHS") or answer_rows[0]["question"].startswith("What"))
+        self.assertTrue(answer_rows[0]["question"].endswith("？") or answer_rows[0]["question"].endswith("?"))
         self.assertNotIn("問題：", answer_rows[0]["question"])
         self.assertIn("4000 mm [1]", answer_rows[0]["draft_answer"])
         self.assertEqual(nf_rows[0]["draft_answer"] in ("報告中找不到相關資料。",
@@ -572,6 +623,42 @@ class LeakAndClosedBookTests(ReportTestData, TestCase):
         self.assertNotIn(3, {s.page_no for s in sources})
         self.assertEqual(removed, 1)
         self.assertEqual([s.number for s in sources], list(range(1, len(sources) + 1)))   # 重新編號
+
+    def test_rows_without_pages(self):
+        from aieval import training
+        rows = [{"id": "R01", "mode": "search", "report": "R1", "pages": "", "expect_not_found": "0"},
+                {"id": "R02", "mode": "", "report": "R1", "pages": "", "expect_not_found": ""},
+                {"id": "R03", "mode": "search", "report": "R1", "pages": "3", "expect_not_found": "0"},
+                {"id": "C01", "mode": "chat", "report": "R1", "pages": "", "expect_not_found": "0"},
+                {"id": "N01", "mode": "search", "report": "R1", "pages": "", "expect_not_found": "1"},
+                {"id": "R04", "mode": "search", "report": "", "pages": "", "expect_not_found": "0"}]
+        with mock.patch("aieval.training.eval_questions.load", return_value=rows):
+            self.assertEqual(training.rows_without_pages(), ["R01", "R02"])
+            out = io.StringIO()
+            with mock.patch("aieval.training.eval_pages", return_value=([], [])):
+                from aieval.management.commands.build_training_data import Command
+                cmd = Command(stdout=out)
+                cmd.warn_missing_pages()
+            self.assertIn("R01, R02", out.getvalue())
+
+    def test_group_summary(self):
+        R = reports_eval.ReportResult
+        results = [R(id="R01", mode="search", question="", group="A", retrieval_ok=True, cite_ok=True),
+                   R(id="R02", mode="search", question="", group="A", retrieval_ok=False, not_found=True,
+                     not_found_ok=False),
+                   R(id="R14", mode="search", question="", group="B", retrieval_ok=True, cite_ok=False),
+                   R(id="N01", mode="search", question="", group="C", expect_not_found=True),
+                   R(id="X01", mode="search", question="")]                      # 沒有組別：不列出
+        groups = dict(reports_eval.group_summary(results))
+        self.assertEqual(list(groups), ["A 完全未見過的報告", "B 見過報告、未見過答案頁", "C 找不到"])
+        self.assertEqual(groups["A 完全未見過的報告"],
+                         [("全部通過", 1, 2), ("搜尋找到", 1, 2), ("有資料卻答找不到", 1, 2)])
+        self.assertEqual(groups["C 找不到"], [("全部通過", 1, 1)])
+        closed = [R(id="R01", mode="closed", question="", group="A", facts_found=1, facts_total=1),
+                  R(id="R02", mode="closed", question="", group="A", facts_found=0, facts_total=2)]
+        self.assertEqual(reports_eval.group_summary(closed, closed=True),
+                         [("A 完全未見過的報告", [("沒有原文也答對", 1, 2)])])
+        self.assertEqual(reports_eval.csv_row(results[0])[-1], "A")
 
     def test_find_leaks_from_meta_and_old_files(self):
         from aieval import training

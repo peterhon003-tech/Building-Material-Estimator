@@ -14,6 +14,7 @@
 """
 import json
 import random
+from difflib import SequenceMatcher
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -30,26 +31,43 @@ from . import scoring
 from .reports_eval import report_matches
 
 QUESTION_PROMPT = {
-    "zh": ("你協助製作訓練資料。下面是一段防火測試報告的原文。請寫一條香港防火工程估價員會問、而這段原文能夠"
-           "直接回答的問題（答案應是具體的數字、尺寸、物料、耐火時間或規定）。{report_hint}用繁體中文（香港），"
-           "一句，不超過 40 字。只輸出問題本身。"),
+    "zh": ("你協助製作訓練資料。下面是一段防火測試報告的原文。請寫一條香港防火工程估價員在計價或選系統時會問、"
+           "而這段原文能夠直接回答的問題。答案必須是原文中的具體技術資料：尺寸、厚度、跨度、高度、間距、密度、"
+           "物料、螺絲或鋼材規格、耐火時間、測試結果。不要問法律聲明、商標、報告有效期、圖片標題或報告編號本身。"
+           "{report_hint}用繁體中文（香港），一句，不超過 40 字，以問號結尾。只輸出問題本身，不要寫答案。"
+           "如果原文沒有這類技術資料，只輸出 SKIP。"),
     "en": ("You help build training data. Below is a passage from a fire test report. Write ONE question that a "
-           "fire-protection estimator in Hong Kong would ask and that this passage answers directly with a specific "
-           "fact (a number, size, material, fire rating or rule). {report_hint}Write it in English, one sentence, "
-           "at most 25 words. Output only the question."),
+           "fire-protection estimator in Hong Kong would ask when pricing or choosing a system, and that this "
+           "passage answers directly with specific technical data: a size, thickness, span, height, spacing, "
+           "density, material, screw or steel specification, fire rating or test result. Do not ask about legal "
+           "notices, logos, report validity, figure captions or the report number itself. {report_hint}Write it in "
+           "English, one sentence, at most 25 words, ending with a question mark. Output only the question, not the "
+           "answer. If the passage has no such technical data, output only SKIP."),
+}
+# 這次只寫草稿用（訓練資料仍然用網站原本的規則）：令草稿簡短，核對時少改
+DRAFT_BRIEF = {
+    "zh": "\n9. 用一至兩句簡短回答，只答問題本身，不加背景、推測或其他報告的資料。",
+    "en": "\n9. Answer in one or two short sentences. Answer only the question; no background, guesses or other reports.",
 }
 REPORT_HINT = {
     "zh": "問題要提到報告編號 {no}。",
     "en": "Mention the report number {no} in the question. ",
 }
 
-# 報告沒有的資料：教模型老實說「找不到」
+# 報告沒有的資料：教模型老實說「找不到」。{s} = 系統名稱
 NOT_FOUND_TOPICS = [
-    ("價錢", "price"), ("每平方米造價", "cost per square metre"), ("保養期", "warranty period"),
-    ("交貨期", "delivery time"), ("安裝人工費", "installation labour cost"), ("防火門的耐火時間", "fire door rating"),
-    ("Knauf 系統", "Knauf system"), ("石膏板系統", "gypsum board system"), ("防水性能", "waterproof rating"),
-    ("顏色選擇", "colour options"), ("供應商電話", "supplier phone number"), ("運輸費", "transport cost"),
-    ("回收方法", "recycling method"), ("碳排放", "carbon footprint"),
+    ("{s}每平方米幾多錢？", "How much does {s} cost per square metre?"),
+    ("{s}的保養期有多長？", "What is the warranty period of {s}?"),
+    ("{s}的交貨期要幾耐？", "How long is the delivery time for {s}?"),
+    ("{s}的安裝人工費是多少？", "What is the installation labour cost of {s}?"),
+    ("{s}可以配合哪一款防火門？", "Which fire door can be used with {s}?"),
+    ("{s}可以改用 Knauf 的板嗎？", "Can Knauf boards be used for {s}?"),
+    ("{s}的防水等級是多少？", "What is the waterproof rating of {s}?"),
+    ("{s}有甚麼顏色可以選？", "What colours are available for {s}?"),
+    ("{s}的供應商電話是多少？", "What is the supplier phone number for {s}?"),
+    ("{s}的運輸費怎樣計？", "How is the transport cost for {s} charged?"),
+    ("{s}的碳排放是多少？", "What is the carbon footprint of {s}?"),
+    ("{s}的隔音值（STC）是多少？", "What is the sound insulation (STC) rating of {s}?"),
 ]
 NOT_FOUND_SUBJECTS = [
     ("天花膜系統", "the ceiling membrane system"), ("Promat-H 間牆", "the Promat-H partition"),
@@ -108,16 +126,37 @@ def eval_pages():
     return out, [scoring.norm(r["question"]) for r in rows]
 
 
+def rows_without_pages():
+    """搜尋題目寫了報告卻沒有寫頁數：答案頁不會被排除，可能洩漏到訓練資料。
+    總結類題目（chat）和「找不到」題目不用頁數。"""
+    return [r["id"] for r in eval_questions.load("reports")
+            if (r["mode"] or "search").lower() == "search" and r["report"] and not r["pages"]
+            and not scoring.flag(r["expect_not_found"])]
+
+
 def excluded(chunk, pages):
     return any(report_matches(chunk.report, keys) and str(chunk.page_no) in page_set for keys, page_set in pages)
 
 
+# 技術數據：數字 + 單位（mm、m、kg/m³、N/mm²、分鐘、小時、°C……）
+MEASURE_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|m\b|m2|m²|m3|m³|kg|N/mm|minutes?|mins?|hours?|hrs?|°C|分鐘|小時|米|毫米)",
+                        re.I)
+BOILERPLATE_RE = re.compile(r"logo|trademark|reproduc|withdraw|liabilit|confidential|copyright|prior written|"
+                            r"advertis|signature|signed by|approved by", re.I)
+MIN_MEASURES = 2
+
+
 def usable(chunk):
+    """只用有技術數據的段落：夠長、不是 OCR 亂碼、至少有兩個「數字 + 單位」、不是法律聲明。"""
     text = chunk.text.strip()
     if len(text) < MIN_CHUNK_CHARS:
         return False
     letters = len(re.findall(r"[A-Za-z㐀-鿿]", text))
-    return letters / max(len(text), 1) > 0.5          # OCR 亂碼太多的段落不用
+    if letters / max(len(text), 1) <= 0.5:              # OCR 亂碼太多的段落不用
+        return False
+    if len(MEASURE_RE.findall(text)) < MIN_MEASURES:   # 沒有數字資料（例如目錄、聲明、圖片標題）
+        return False
+    return len(BOILERPLATE_RE.findall(text)) < 2       # 法律聲明、商標用法等
 
 
 def candidate_chunks(seed=1):
@@ -138,11 +177,18 @@ def candidate_chunks(seed=1):
     return ordered
 
 
+# 模型沒有擬問題、而是在解釋或寫答案（例如「這段文字沒有提供……」「答案是：……」）
+BAD_QUESTION_RE = re.compile(r"SKIP|這段|此段|原文|沒有提供|未提供|無法|不能提出|答案|若需|請提供|passage|"
+                             r"cannot|no specific|answer is|does not (?:contain|provide)", re.I)
+
+
 def clean_question(text, lang):
     text = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    text = re.sub(r"^(?:問題|question|q)\s*[:：]\s*", "", text, flags=re.I).strip().strip('"「」')
+    text = re.sub(r"^(?:問題|question|q)\s*[:：]\s*", "", text, flags=re.I).strip().strip('"「」*')
     if lang == "zh":
         text = ai.to_traditional(text)
+    if BAD_QUESTION_RE.search(text) or not re.search(r"[?？]$", text):
+        return ""                                       # 不合格：丟棄
     return text
 
 
@@ -174,15 +220,31 @@ def describe(sources):
 
 
 def draft_answer(item, sources):
-    """用網站同一套規則請本地模型擬答案；回傳 (草稿, 給模型的 messages)。"""
+    """請本地模型擬答案草稿；回傳 (草稿, 訓練用的 messages, 問題)。
+    擬草稿時在規則後面加一句「一至兩句簡短回答」，令草稿接近理想答案；
+    但存入訓練資料的仍然是網站原本的規則（模型將來實際收到的內容）。"""
     messages = ai.build_messages(item.question, sources, item.lang)
-    out = ai.generate(item.question, sources)
-    if out.error:
-        return "", messages, out.error
+    if not sources:
+        return ai.NOT_FOUND[item.lang], messages, ""
+    draft_messages = [dict(m) for m in messages]
+    draft_messages[0]["content"] += DRAFT_BRIEF[item.lang]
+    try:
+        raw = ai.chat(draft_messages)
+    except ai.OllamaError as e:
+        return "", messages, str(e)
+    out = ai.Answer(text=ai.tidy(raw, item.lang), sources=list(sources))
+    out.not_found = ai.is_not_found(out.text)
+    ai.check_citations(out)
     return out.text, messages, "；".join(out.warnings)
 
 
-def answer_item(n, chunk, lang, with_report_no, eval_norms, pages=()):
+def too_similar(question, seen, threshold=0.8):
+    """和已擬好的問題太相似（例如同一段原文擬了兩次差不多的問題）。"""
+    q = scoring.norm(question)
+    return any(SequenceMatcher(None, q, s).ratio() >= threshold for s in seen)
+
+
+def answer_item(n, chunk, lang, with_report_no, eval_norms, pages=(), seen=None):
     item = Item(id=f"T{n:04d}", kind="answer", lang=lang, question="", report_no=chunk.report.report_no,
                 page=chunk.page_no)
     item.question = make_question(chunk, lang, with_report_no)
@@ -190,6 +252,10 @@ def answer_item(n, chunk, lang, with_report_no, eval_norms, pages=()):
         return None
     if any(q and (q in scoring.norm(item.question) or scoring.norm(item.question) in q) for q in eval_norms):
         return None                                     # 太像評估題目
+    if seen is not None:
+        if too_similar(item.question, seen):
+            return None                                 # 和已擬好的問題太相似
+        seen.append(scoring.norm(item.question))
     sources, item.removed = sources_for(item.question, pages)
     item.source_meta = source_meta(sources)
     item.source_found = any(s.chunk_id == chunk.pk for s in sources)
@@ -213,7 +279,7 @@ def not_found_items(start, count, seed, eval_norms, pages=()):
         if len(items) >= count:
             break
         lang = "en" if rnd.random() < 0.2 else "zh"
-        question = f"{subj_zh}的{topic_zh}是多少？" if lang == "zh" else f"What is the {topic_en} of {subj_en}?"
+        question = topic_zh.format(s=subj_zh) if lang == "zh" else topic_en.format(s=subj_en)
         if any(q and (q in scoring.norm(question) or scoring.norm(question) in q) for q in eval_norms):
             continue
         sources, removed = sources_for(question, pages)

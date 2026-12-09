@@ -41,6 +41,7 @@ class Command(BaseCommand):
         parser.add_argument("--think", choices=["on", "off", "default"], default="", help="思考模型：off = 關閉思考")
         parser.add_argument("--timeout", type=int, default=0, help="每次呼叫 AI 最多等多少秒")
         parser.add_argument("--seed", type=int, default=1, help="隨機種子（同一個數字 = 同一批段落）")
+        parser.add_argument("--per-chunk", type=int, default=2, help="每段原文最多擬幾條問題（預設 2）")
         parser.add_argument("--out", default="", help="輸出資料夾（預設 FB_PRIVATE_DIR/training）")
 
     def handle(self, *args, **opt):
@@ -66,6 +67,7 @@ class Command(BaseCommand):
         if not chunks:
             raise CommandError("沒有可用的報告原文（報告要已處理完成及勾選「顯示」）。")
         pages, eval_norms = training.eval_pages()
+        self.warn_missing_pages()
         self.stdout.write(f"模型：{model}　可用段落：{len(chunks)}　目標：{n_answer} 條答題 + {n_nf} 條「找不到」")
 
         out_dir = Path(opt["out"] or Path(settings.FB_PRIVATE_DIR) / "training")
@@ -74,6 +76,7 @@ class Command(BaseCommand):
         review_path = out_dir / f"{stamp}_review.csv"
         context_path = out_dir / f"{stamp}_context.jsonl"
         rnd = random.Random(opt["seed"])
+        seen = []                                       # 已擬好的問題（避免重複）
 
         done = failed = 0
         with open(review_path, "w", newline="", encoding="utf-8-sig") as rf, \
@@ -87,13 +90,13 @@ class Command(BaseCommand):
                 rf.flush()
                 cf.flush()                              # 中途停止也保留已完成的部分
 
-            # 段落不夠時，同一段可以再擬一條不同的問題（最多兩條）
-            for chunk in chunks + chunks:
+            # 段落不夠時，同一段可以再擬不同的問題（最多 --per-chunk 條；太相似的會丟棄）
+            for chunk in chunks * max(opt["per_chunk"], 1):
                 if done >= n_answer:
                     break
                 lang = "en" if rnd.random() < opt["english"] else "zh"
                 try:
-                    item = training.answer_item(done + 1, chunk, lang, rnd.random() < 0.5, eval_norms, pages)
+                    item = training.answer_item(done + 1, chunk, lang, rnd.random() < 0.5, eval_norms, pages, seen)
                 except OllamaError as e:
                     failed += 1
                     self.stdout.write(self.style.WARNING(f"  略過 {chunk}：{e}"))
@@ -106,7 +109,12 @@ class Command(BaseCommand):
                 save(item)
                 mark = "" if item.source_found else "（搜尋沒有找到原段落）"
                 self.stdout.write(f"  {item.id} [{item.lang}] {item.question[:60]}{mark}")
-            for item in training.not_found_items(n_answer + 1, n_nf, opt["seed"], eval_norms, pages):
+            answered = done
+            if answered < n_answer:
+                self.stdout.write(self.style.WARNING(
+                    f"注意：只擬到 {answered} 條答題資料（目標 {n_answer}）：有技術數據、又不是評估題目答案頁的原文段落"
+                    f"只有 {len(chunks)} 段。要更多訓練資料，請上載更多測試報告。"))
+            for item in training.not_found_items(done + 1, n_nf, opt["seed"], eval_norms, pages):
                 save(item)
                 done += 1
                 self.stdout.write(f"  {item.id} [找不到] {item.question}")
@@ -115,3 +123,10 @@ class Command(BaseCommand):
         self.stdout.write(f"  核對檔：{review_path}")
         self.stdout.write(f"  原文檔：{context_path}")
         self.stdout.write("下一步：複製核對檔到 Windows，用 Excel 核對（approved 填 Y），再用 build_training_data。")
+
+    def warn_missing_pages(self):
+        ids = training.rows_without_pages()
+        if ids:
+            self.stdout.write(self.style.WARNING(
+                f"注意：評估題目 {', '.join(ids)} 寫了報告但沒有寫頁數，答案頁不會被排除，可能洩漏到訓練資料。"
+                "請在 evaluation/reports_questions.csv 的 pages 欄填上答案所在的頁數。"))
