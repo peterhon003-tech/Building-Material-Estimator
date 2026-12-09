@@ -14,7 +14,7 @@ from .models import Report, ReportChat, ReportChatMessage, ReportQuestion
 
 @admin.register(Report)
 class ReportAdmin(admin.ModelAdmin):
-    list_display = ["report_no", "title", "brand", "lab", "issue_date", "valid_until", "pages_display",
+    list_display = ["id","report_no", "title", "brand", "lab", "issue_date", "valid_until", "pages_display",
                     "status", "active", "uploaded_at", "uploaded_by", "open_pdf"]
     list_display_links = ["report_no", "title"]
     list_editable = ["active"]
