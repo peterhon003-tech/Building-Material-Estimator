@@ -328,6 +328,49 @@ class ProcessingTests(ReportTestData, TestCase):
         sent = list(spy.call_args[0][0])
         self.assertTrue(all(s.startswith(report.title) for s in sent))
 
+    def test_aes_encrypted_pdf_without_open_password(self):
+        # 廠商 PDF 常設定「禁止複製」：沒有開啟密碼，但用 AES 加密（需要 cryptography 套件）
+        from pypdf import PdfReader, PdfWriter
+        writer = PdfWriter(clone_from=PdfReader(io.BytesIO(make_pdf(SAMPLE_PAGES))))
+        writer.encrypt(user_password="", owner_password="owner-only", algorithm="AES-256")
+        buf = io.BytesIO()
+        writer.write(buf)
+        res = save_report_file(io.BytesIO(buf.getvalue()), "R23D34-1A locked.pdf")
+        self.assertTrue(res.created, res.error)
+        with mock.patch("reports.processing.vectors_enabled", return_value=False):
+            process_report(claim_next_report())
+        res.report.refresh_from_db()
+        self.assertEqual(res.report.status, Report.READY, res.report.error)
+        self.assertTrue(res.report.chunks.exists())
+
+    def test_missing_crypto_library_fails_this_report_only(self):
+        from pypdf.errors import DependencyError
+        first = self.make_report()
+        second = self.make_report(pages=["Second report " * 20], filename="R22F02-2A b.pdf")
+        with mock.patch("pypdf.PdfReader", side_effect=DependencyError("cryptography>=3.1 is required")), \
+                mock.patch("reports.processing.vectors_enabled", return_value=False):
+            process_report(claim_next_report())
+        first.refresh_from_db()
+        self.assertEqual(first.status, Report.FAILED)
+        self.assertIn("加密的 PDF", first.error)
+        with mock.patch("reports.processing.vectors_enabled", return_value=False):
+            process_report(claim_next_report())                  # 下一份照常處理
+        second.refresh_from_db()
+        self.assertEqual(second.status, Report.READY)
+
+    def test_unexpected_error_fails_report_instead_of_stopping_worker(self):
+        report = self.make_report()
+        with mock.patch("reports.processing.read_pdf", side_effect=RuntimeError("boom")):
+            process_report(claim_next_report())                  # 不會拋出錯誤
+        report.refresh_from_db()
+        self.assertEqual(report.status, Report.FAILED)
+        self.assertIn("RuntimeError: boom", report.error)
+        # 稍後再試的錯誤仍然交給 worker
+        report2 = self.make_report(pages=["Another " * 40], filename="R22F02-1A c.pdf")
+        with mock.patch("reports.processing.read_pdf", side_effect=EmbeddingError("down")):
+            with self.assertRaises(EmbeddingError):
+                process_report(claim_next_report())
+
     def test_ollama_down_keeps_keyword_search_and_fills_vectors_later(self):
         report = self.make_report()
         with mock.patch("reports.processing.embed", side_effect=EmbeddingError("連接不到 Ollama")):

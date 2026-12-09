@@ -6,7 +6,7 @@ import logging
 import re
 
 from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from .details import apply_details, extract_details
@@ -33,7 +33,7 @@ def extract_pages(path):
 def read_pdf(path):
     """回傳 ([(頁碼, 文字), ...], PDF 內置的標題)。"""
     from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
+    from pypdf.errors import DependencyError, PdfReadError, PyPdfError
 
     try:
         reader = PdfReader(path)
@@ -59,7 +59,11 @@ def read_pdf(path):
         return pages, meta_title
     except ReportFileError:
         raise
-    except (PdfReadError, ValueError, KeyError, TypeError, OSError) as e:
+    except DependencyError as e:
+        # 例如 AES 加密的 PDF 需要 cryptography 套件（requirements.txt 已加入；重建 image 後再試）
+        raise ReportFileError(f"這部伺服器未能讀取這種加密的 PDF：{e}。"
+                              "請通知管理員重建系統，或另存一份沒有加密的 PDF 再上載。") from e
+    except (PyPdfError, PdfReadError, ValueError, KeyError, TypeError, OSError) as e:
         raise ReportFileError(f"讀取不到 PDF（檔案可能已損壞）：{e}") from e
 
 
@@ -137,7 +141,19 @@ def process_report(report):
 
     PDF 有問題 → 失敗。Ollama 有問題 → 報告仍然「完成」（可用關鍵字搜尋），
     向量留待之後由 embed_missing() 補上，並拋出 EmbeddingError 令 worker 稍後再試。
+    其他未預計的錯誤 → 只有這份報告「失敗」，worker 繼續處理其他報告
+    （否則 worker 會停止、重新啟動、又處理同一份，不停循環）。
     """
+    try:
+        _process_report(report)
+    except (EmbeddingError, DatabaseError):
+        raise                                  # 稍後再試 / 資料庫問題：由 worker 處理
+    except Exception as e:
+        log.exception("報告 %s 處理時出錯", report.pk)
+        _fail(report, f"處理時出錯：{type(e).__name__}: {e}")
+
+
+def _process_report(report):
     try:
         with report.file.open("rb") as fh:
             pages, meta_title = read_pdf(fh)

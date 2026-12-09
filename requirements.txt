@@ -6,3 +6,4 @@ openpyxl>=3.1,<4
 opencc-python-reimplemented>=0.1.7,<1
 pgvector>=0.5.1,<0.6
 pypdf>=6,<7
+cryptography>=42      # pypdf 讀取 AES 加密的 PDF（例如設定了「禁止複製」的廠商文件）
