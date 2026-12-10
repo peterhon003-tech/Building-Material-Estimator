@@ -6,6 +6,10 @@
 - 合併：Reciprocal Rank Fusion（RRF）——每段的分數 = Σ 1 / (60 + 在該排名中的名次)。
   兩邊都排得前的段落會排最前；只用名次，不用比較兩種分數的大小。
 - 連不到 Ollama 時，自動只用關鍵字搜尋，並顯示提示。
+- 問題寫了報告編號（例如「R22F02-2A 最高幾高？」）：先只在那份報告搜尋。排名合併兩種問法：
+  拿走編號的（否則印有編號的封面、目錄會排最前，真正有答案的頁被擠出去），以及原句的
+  （問發出日期這類題目，答案正正在封面）。問日期、有效期、測試機構這類「報告本身」的資料時，
+  封面一定放在最前。結果不夠才用其他報告補上。
 """
 import re
 from dataclasses import dataclass, field
@@ -54,6 +58,40 @@ class SearchResult:
     terms: list = field(default_factory=list)
     used_vector: bool = False
     warning: str = ""
+    scope: list = field(default_factory=list)     # 問題提到、先只搜尋的報告編號
+
+
+MIN_REPORT_NO = 5      # 太短的編號（例如 "2-A"）容易和問題中的數字誤配
+
+# 問「報告本身」的資料：答案幾乎一定在封面（第 1 頁）
+REPORT_META_RE = re.compile(
+    r"日期|發出|簽發|覆核|審核|有效|到期|過期|測試機構|實驗室|申請人|贊助|編號|"
+    r"\b(?:date|issued?|review(?:ed)?|valid(?:ity)?|expir\w*|laborator\w*|lab|sponsor|applicant)\b", re.I)
+
+
+def _no_pattern(report_no):
+    """完整配對：前後不可以緊貼英文字母或數字（R22F02-2A 不會配對到 R22F02-2AB）。"""
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(report_no.strip())}(?![A-Za-z0-9])", re.I)
+
+
+def reports_mentioned(query):
+    """問題提到的報告：[(Report id, 報告編號), ...]（只計使用中、已處理的報告）。"""
+    found = []
+    rows = (Report.objects.filter(active=True, status=Report.READY).exclude(report_no="")
+            .values_list("id", "report_no"))
+    for rid, report_no in rows:
+        if len(report_no.strip()) >= MIN_REPORT_NO and _no_pattern(report_no).search(query):
+            found.append((rid, report_no.strip()))
+    return found
+
+
+def without_report_nos(query, numbers):
+    """排名用的問題：拿走報告編號（只剩編號就保留原句）。"""
+    out = query
+    for no in numbers:
+        out = _no_pattern(no).sub(" ", out)
+    out = re.sub(r"\s+", " ", out).strip(" ，,、的")
+    return out if query_terms(out) else query
 
 
 def query_terms(query):
@@ -133,9 +171,73 @@ def search(query, *, brand="", report_id=None, include_expired=False, limit=20, 
     query = query.strip()
     if not query:
         return result
-    qs = base_queryset(brand, report_id, include_expired, report_ids)
 
-    keyword_ids = keyword_ranking(qs, result.terms)
+    mentioned = reports_mentioned(query)
+    if not mentioned:
+        top = _rank(query, base_queryset(brand, report_id, include_expired, report_ids), limit, use_vector, result)
+    else:
+        result.scope = sorted({no for _, no in mentioned})
+        ranked_query = without_report_nos(query, result.scope)
+        ids = report_ids or ([] if report_id else [rid for rid, _ in mentioned])
+        scoped = base_queryset(brand, report_id, include_expired, ids or None)
+        # 同一份報告內用兩種問法各排一次名，再用 RRF 合併：
+        #   拿走編號：問「內容」的題目（例如最高牆高）→ 內容頁排前
+        #   原句：    問「報告本身」的題目（例如發出／覆核日期）→ 封面、頁首排前
+        top = _rank(ranked_query, scoped, limit, use_vector, result)
+        if ranked_query != query:
+            top = _merge(top, _rank(query, scoped, limit, use_vector, result), limit)
+        if REPORT_META_RE.search(ranked_query):
+            top = _pin_covers(top, [rid for rid, _ in mentioned if not ids or rid in ids], limit)
+        # 不夠的話，用其他報告補上（排在後面；只在沒有指定報告時）
+        fallbacks = []
+        if not report_id and not report_ids:
+            fallbacks.append(base_queryset(brand, None, include_expired, None))
+        for qs in fallbacks:
+            if len(top) >= limit:
+                break
+            have = {cid for cid, _ in top}
+            more = _rank(query, qs, limit, use_vector, result)
+            top += [(cid, info) for cid, info in more if cid not in have][:limit - len(top)]
+
+    chunks = ReportChunk.objects.select_related("report").in_bulk([cid for cid, _ in top])
+    for cid, info in top:
+        chunk = chunks.get(cid)
+        if chunk is None:
+            continue
+        hit = Hit(chunk=chunk, **info)
+        hit.snippet = make_snippet(chunk.text, result.terms)
+        result.hits.append(hit)
+    return result
+
+
+def _pin_covers(top, report_ids, limit):
+    """問發出日期、有效期這類資料時，把報告第 1 頁的第一段放在最前（已在結果中的也移到最前）。"""
+    covers = list(ReportChunk.objects.filter(report_id__in=report_ids, page_no=1)
+                  .order_by("report_id", "chunk_no").values_list("report_id", "id"))
+    first = {}
+    for rid, cid in covers:
+        first.setdefault(rid, cid)
+    pinned = [cid for cid in first.values()]
+    info = dict(top)
+    head = [(cid, info.get(cid, {"score": 0.0})) for cid in pinned]
+    rest = [(cid, i) for cid, i in top if cid not in pinned]
+    return (head + rest)[:limit]
+
+
+def _merge(first, second, limit):
+    """兩個排名合併：同一段的分數相加（兩者都是 RRF 分數），名次資料用第一個排名的。"""
+    merged = {cid: dict(info) for cid, info in first}
+    for cid, info in second:
+        if cid in merged:
+            merged[cid]["score"] += info["score"]
+        else:
+            merged[cid] = dict(info)
+    return sorted(merged.items(), key=lambda kv: -kv[1]["score"])[:limit]
+
+
+def _rank(query, qs, limit, use_vector, result):
+    """關鍵字 + 向量排名，用 RRF 合併。回傳 [(chunk id, 排名資料), ...]，最相關的先。"""
+    keyword_ids = keyword_ranking(qs, query_terms(query))
     vector_rows = []
     if use_vector and settings.FB_OLLAMA_URL and connection.vendor == "postgresql":
         try:
@@ -154,17 +256,7 @@ def search(query, *, brand="", report_id=None, include_expired=False, limit=20, 
         hits[cid]["score"] += 1 / (RRF_K + rank)
         hits[cid]["vector_rank"] = rank
         hits[cid]["similarity"] = sim
-
-    top = sorted(hits.items(), key=lambda kv: -kv[1]["score"])[:limit]
-    chunks = ReportChunk.objects.select_related("report").in_bulk([cid for cid, _ in top])
-    for cid, info in top:
-        chunk = chunks.get(cid)
-        if chunk is None:
-            continue
-        hit = Hit(chunk=chunk, **info)
-        hit.snippet = make_snippet(chunk.text, result.terms)
-        result.hits.append(hit)
-    return result
+    return sorted(hits.items(), key=lambda kv: -kv[1]["score"])[:limit]
 
 
 def make_snippet(text, terms, width=320):

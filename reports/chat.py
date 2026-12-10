@@ -18,7 +18,7 @@ from estimator.i18n import tr
 from . import answer as ai
 from .embeddings import OllamaError
 from .models import Report, ReportChat, ReportChatMessage
-from .search import search
+from .search import reports_mentioned, search
 
 HISTORY_MESSAGES = 4         # 給 AI 看最近多少則訊息（上文）
 HISTORY_CHARS = 500          # 每則上文最多多少字
@@ -65,14 +65,9 @@ def rewrite_query(question, history):
 
 
 def mentioned_reports(text):
-    """問題提到的報告（按報告編號）。"""
-    low = re.sub(r"\s+", "", text.lower())
-    found = []
-    for r in Report.objects.filter(active=True, status=Report.READY).exclude(report_no=""):
-        no = re.sub(r"\s+", "", r.report_no.lower())
-        if len(no) >= 4 and no in low:
-            found.append(r)
-    return found
+    """問題提到的報告（按報告編號；和搜尋用同一套配對規則）。"""
+    ids = [rid for rid, _ in reports_mentioned(text)]
+    return list(Report.objects.filter(pk__in=ids).order_by("pk"))
 
 
 def _fit(sources):

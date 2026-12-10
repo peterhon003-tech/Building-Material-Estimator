@@ -489,6 +489,55 @@ class SearchTests(ReportTestData, TestCase):
         self.assertEqual(result.hits[0].page_no, 3)
         self.assertIn("<mark>span</mark>", result.hits[0].snippet)
 
+    def _second_report(self):
+        # 另一份報告：封面印滿編號，答案在第 3 頁；另有一份內容相似的手冊（沒有編號）
+        cover = "Test report R22F02-2A. Report No. R22F02-2A. Assessment R22F02-2A issued 2022."
+        other = self.make_report(pages=[cover, "Contents R22F02-2A", "Maximum wall height 7700 mm for "
+                                        "Promat-H partition, 240 minutes."], filename="R22F02-2A wall.pdf")
+        manual = self.make_report(pages=["Technical manual. Maximum wall height 6300 mm for Promat-H "
+                                         "partition, 120 minutes. Maximum wall height table."],
+                                  filename="manual.pdf")
+        with mock.patch("reports.processing.embed", side_effect=fake_embed):
+            process_report(claim_next_report())
+            process_report(claim_next_report())
+        Report.objects.filter(pk=manual.pk).update(report_no="")
+        return other, manual
+
+    def test_report_number_scopes_search_and_skips_cover(self):
+        other, manual = self._second_report()
+        result = search("R22F02-2A maximum wall height", use_vector=False)
+        self.assertEqual(result.scope, ["R22F02-2A"])
+        self.assertEqual((result.hits[0].report.pk, result.hits[0].page_no), (other.pk, 3))   # 不是封面
+        reports = [h.report.pk for h in result.hits]
+        self.assertLess(reports.index(other.pk), reports.index(manual.pk))   # 其他報告只用來補上，排後
+        # 問報告本身的資料（答案在封面）：封面一定排第一
+        for q in ("R22F02-2A issued", "R22F02-2A 報告的發出日期是哪一天？", "When does R22F02-2A expire?"):
+            result = search(q, use_vector=False)
+            self.assertEqual((result.hits[0].report.pk, result.hits[0].page_no), (other.pk, 1), q)
+        result = search("R22F02-2A maximum wall height", use_vector=False)
+        self.assertNotEqual(result.hits[0].page_no, 1)             # 問內容：不會強制放封面
+        # 拿走編號後只剩「總結」：仍然要找到那份報告（用原句再找一次）
+        result = search("總結 R22F02-2A", use_vector=False)
+        self.assertTrue(result.hits)
+        self.assertEqual(result.hits[0].report.pk, other.pk)
+        # 沒有寫編號：照常搜尋全部報告
+        result = search("maximum wall height", use_vector=False)
+        self.assertEqual(result.scope, [])
+        self.assertIn(manual.pk, [h.report.pk for h in result.hits])
+
+    def test_report_number_must_match_whole(self):
+        from .search import reports_mentioned, without_report_nos
+        other, _ = self._second_report()
+        self.assertEqual(reports_mentioned("r22f02-2a 最高幾高？"), [(other.pk, "R22F02-2A")])
+        self.assertEqual(reports_mentioned("R22F02-2AB height"), [])      # 不是完整的編號
+        self.assertEqual(reports_mentioned("XR22F02-2A height"), [])
+        Report.objects.filter(pk=other.pk).update(report_no="2-A")       # 太短：不配對
+        self.assertEqual(reports_mentioned("2-A height"), [])
+        Report.objects.filter(pk=other.pk).update(active=False, report_no="R22F02-2A")
+        self.assertEqual(reports_mentioned("R22F02-2A height"), [])       # 已隱藏的報告
+        self.assertEqual(without_report_nos("R22F02-2A 的間牆最高幾高？", ["R22F02-2A"]), "間牆最高幾高？")
+        self.assertEqual(without_report_nos("R22F02-2A", ["R22F02-2A"]), "R22F02-2A")   # 只有編號：保留
+
     def test_filters(self):
         self.assertTrue(search("span", brand="promat", use_vector=False).hits)
         self.assertFalse(search("span", brand="Durasteel", use_vector=False).hits)
