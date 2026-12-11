@@ -2,9 +2,9 @@
 # ============================================================
 #  Fire Board Estimator - encrypted copy of the backups to Google Drive (rclone)
 #
-#  backup_fireboard.sh makes the local backups (C:\fireboard_backup\daily, monthly).
-#  This script uploads them (and the test report PDFs in C:\fireboard_backup\reports)
-#  to Google Drive, ENCRYPTED by rclone ("crypt" remote):
+#  backup_fireboard.sh makes the local backups (/var/backups/fireboard/daily, monthly,
+#  on the WSL disk; a copy is also kept in C:\fireboard_backup).
+#  This script uploads them to Google Drive, ENCRYPTED by rclone ("crypt" remote):
 #  on Google Drive the names and contents are unreadable without your password.
 #
 #  One-time setup: see README_cloud_backup.txt (install rclone, create the
@@ -23,7 +23,7 @@ set -u
 
 # ---------- Settings ----------
 APP_DIR=/opt/fireboard
-BACKUP_DIR=/mnt/c/fireboard_backup      # same as in backup_fireboard.sh
+BACKUP_DIR=/var/backups/fireboard       # same as in backup_fireboard.sh (WSL disk, not C:)
 REMOTE=gdrive-crypt:fireboard            # encrypted remote + folder
 CLOUD_DAILY_KEEP=30d                     # daily backups kept on Google Drive
 CLOUD_MONTHLY_KEEP=400d                  # monthly backups kept on Google Drive
@@ -84,12 +84,6 @@ for SUB in daily monthly; do
         --retries 3 --low-level-retries 10 2>>"$LOG" \
         || fail "Upload of $SUB failed (no internet? Google login expired?) - local backups are OK"
 done
-# test report PDFs (encrypted like the database backups; never deleted on Google Drive)
-if [ -d "$BACKUP_DIR/reports" ]; then
-    rclone copy "$BACKUP_DIR/reports" "$REMOTE/reports" --include '*.pdf' \
-        --retries 3 --low-level-retries 10 2>>"$LOG" \
-        || log "[WARNING] Upload of report PDFs failed - database backups were uploaded"
-fi
 COUNT=$(rclone lsf "$REMOTE/daily" --files-only 2>/dev/null | wc -l)
 log "[OK] Uploaded. Google Drive now has $COUNT daily backup(s)."
 

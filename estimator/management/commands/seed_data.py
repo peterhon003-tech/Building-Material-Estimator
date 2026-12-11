@@ -12,12 +12,12 @@ from django.db import transaction
 from estimator.audit import log_created
 from estimator.models import (FireSystem, Material, MaterialLog, MaterialPrice, SpanRule, StudRule,
                               SystemComponent)
-from estimator.seed import COMPONENTS_EN, DRAWING, MATERIALS, MATERIALS_EN, NOTES_EN, SYSTEMS, UNITS_EN
-from estimator.seed_durasteel import DURASTEEL, MATERIALS as DURASTEEL_MATERIALS
-from estimator.seed_durasteel import required_codes as durasteel_codes
-from estimator.seed_membrane import MATERIALS as MEMBRANE_MATERIALS, MEMBRANES
-from estimator.seed_membrane import required_codes as membrane_codes
-from estimator.seed_partition import PARTITIONS, required_codes
+from estimator.seeds.promat_enclosure import COMPONENTS_EN, DRAWING, MATERIALS, MATERIALS_EN, NOTES_EN, SYSTEMS, UNITS_EN
+from estimator.seeds.durasteel import DURASTEEL, MATERIALS as DURASTEEL_MATERIALS
+from estimator.seeds.durasteel import required_codes as durasteel_codes
+from estimator.seeds.membrane import MATERIALS as MEMBRANE_MATERIALS, MEMBRANES
+from estimator.seeds.membrane import required_codes as membrane_codes
+from estimator.seeds.partition import PARTITIONS, required_codes
 
 ESTIMATOR_GROUP = "估價員"
 ESTIMATOR_PERMS = ["view_material", "view_materialprice"]
