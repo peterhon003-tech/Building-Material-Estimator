@@ -1,0 +1,41 @@
+diff --git a/estimator/middleware.py b/estimator/middleware.py
+index 1cd4333..b89dfe8 100644
+--- a/estimator/middleware.py
++++ b/estimator/middleware.py
+@@ -40,8 +40,9 @@ class UserLanguageMiddleware:
+ 
+     def __call__(self, request):
+         lang = user_language(request)
+-        translation.activate(lang)
+         request.LANGUAGE_CODE = lang
+-        response = self.get_response(request)
++        # override：處理完這個請求就還原語言，不會留給同一線程的下一個請求或測試
++        with translation.override(lang):
++            response = self.get_response(request)
+         response.headers.setdefault("Content-Language", lang)
+         return response
+diff --git a/estimator/tests.py b/estimator/tests.py
+index c56f425..171b594 100644
+--- a/estimator/tests.py
++++ b/estimator/tests.py
+@@ -6,6 +6,7 @@ from django.core.management import call_command
+ from django.conf import settings
+ from django.test import TestCase, override_settings
+ from django.urls import reverse
++from django.utils import translation
+ 
+ from . import calc, services
+ from . import price_import as importer
+@@ -2069,6 +2070,12 @@ class DurasteelTests(TestCase):
+         cls.user = User.objects.create_user("ds_est", password="pw-12345-x")
+         cls.user.groups.add(Group.objects.get(name="估價員"))
+ 
++    def setUp(self):
++        # 項目名稱用中文比對：其他測試可能留下英文，所以每個測試都切回中文
++        lang = translation.override("zh-hant")
++        lang.__enter__()
++        self.addCleanup(lang.__exit__, None, None, None)
++
+     def _calc(self, system_type, hours, area=None):
+         s = FireSystem.objects.get(brand="DURASTEEL", system_type=system_type, fire_rating_hours=hours)
+         return services.calculate(s, area=area)
