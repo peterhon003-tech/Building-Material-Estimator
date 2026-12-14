@@ -18,6 +18,8 @@
     損耗 wastage             組件的損耗 %（例如 10 即 10%）
     牆高 height              Partition 的牆高（m）；其他系統沒有這個變數
     跨度 span                Ceiling Membrane 的 RHS 跨度（m）；其他系統沒有這個變數
+    風管闊 duct_width、風管高 duct_height、周長 perimeter、縱向接口 long_joints
+                             Vent Duct 的尺寸範圍上限（m）及推算值（見 vent_duct.py）
   函數英文寫法：max(a, b)、min(a, b)
   × 和 ÷ 也接受（舊公式照用），但英文字母 x 不當作乘號。
 
@@ -38,15 +40,21 @@ VARIABLES = {
     "損耗": "wastage",
     "牆高": "height",
     "跨度": "span",
+    "風管闊": "duct_width",
+    "風管高": "duct_height",
+    "周長": "perimeter",
+    "縱向接口": "long_joints",
 }
-DISPLAY_ORDER = ["層數", "涵蓋量", "間距", "每平方米數量", "損耗", "牆高", "跨度"]
+DISPLAY_ORDER = ["層數", "涵蓋量", "間距", "每平方米數量", "損耗", "牆高", "跨度", "風管闊", "風管高", "周長", "縱向接口"]
+DUCT_VARIABLES = ("風管闊", "風管高", "周長", "縱向接口")
 # 簡體寫法也接受
 _ALIASES = {"每平方米数量": "每平方米數量", "涵盖量": "涵蓋量", "层数": "層數", "间距": "間距",
-            "损耗": "損耗", "墙高": "牆高"}
+            "损耗": "損耗", "墙高": "牆高", "风管阔": "風管闊", "风管高": "風管高", "周长": "周長", "纵向接口": "縱向接口"}
 FUNCTIONS = {"最大": "max", "最小": "min"}
 # 英文名稱（顯示用第一個）；輸入時不分大小寫
 ENGLISH = {"層數": "layers", "涵蓋量": "coverage", "間距": "spacing", "每平方米數量": "qty_per_m2",
-           "損耗": "wastage", "牆高": "height", "跨度": "span", "最大": "max", "最小": "min"}
+           "損耗": "wastage", "牆高": "height", "跨度": "span", "風管闊": "duct_width", "風管高": "duct_height",
+           "周長": "perimeter", "縱向接口": "long_joints", "最大": "max", "最小": "min"}
 _EN_INPUT = {**{v: k for k, v in ENGLISH.items()}, "qty_per_sqm": "每平方米數量"}
 _WORD = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _OPERATORS = {"+": "+", "-": "-", "*": "*", "/": "/", "×": "*", "÷": "/", "(": "(", ")": ")", ",": ",",
@@ -303,7 +311,7 @@ def evaluate(text, values):
         return None
 
 
-def check(text, allow_height=True, allow_span=True):
+def check(text, allow_height=True, allow_span=True, allow_duct=True):
     """檢查公式；沒有問題傳回 None，有問題傳回 (句子範本, 填入值)，方便翻譯。"""
     try:
         used = variables_used(text)
@@ -313,15 +321,18 @@ def check(text, allow_height=True, allow_span=True):
         return "只有 Partition 系統才可以用「牆高」。", {}
     if not allow_span and "跨度" in used:
         return "只有 Ceiling Membrane 系統才可以用「跨度」。", {}
+    duct = [v for v in DUCT_VARIABLES if v in used]
+    if not allow_duct and duct:
+        return "只有 Vent Duct 系統才可以用「{v}」。", {"v": duct[0]}
     sample = {k: Decimal("1.5") for k in VARIABLES}
     if evaluate(text, sample) is None:
         return "公式計算時出錯（例如除以 0），請檢查。", {}
     return None
 
 
-def validate(text, allow_height=True, allow_span=True):
+def validate(text, allow_height=True, allow_span=True, allow_duct=True):
     """檢查公式；有問題傳回錯誤訊息（中文），沒有問題傳回 ""。"""
-    problem = check(text, allow_height, allow_span)
+    problem = check(text, allow_height, allow_span, allow_duct)
     if not problem:
         return ""
     template, kwargs = problem

@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import translation
 
 from .. import calc, services
 from .. import price_import as importer
@@ -295,16 +296,16 @@ class AdminAndImportTests(TestCase):
     def test_deactivate_unused_material_only(self):
         wb, ws = self._sheet()
         rows = self._rows(ws)
-        self._set_row(ws, rows["PTH-25"], 動作="停用")                          # 沒有系統使用
+        self._set_row(ws, rows["PTH-15"], 動作="停用")                          # 沒有系統使用
         self._set_row(ws, rows["PTH-09"], 動作="停用")                          # 2hr 系統使用中
         result = self._upload(wb).context["result"]
-        self.assertEqual([d.code for d in result.deactivate], ["PTH-25"])
+        self.assertEqual([d.code for d in result.deactivate], ["PTH-15"])
         self.assertEqual([row for row, _ in result.errors], [rows["PTH-09"]])
         self.client.post(reverse("price_import_confirm"))
-        self.assertFalse(Material.objects.get(code="PTH-25").active)
+        self.assertFalse(Material.objects.get(code="PTH-15").active)
         self.assertTrue(Material.objects.get(code="PTH-09").active)
-        self.assertNotIn("PTH-25", self._rows(self._sheet()[1]))               # 範本不再列出
-        self.assertTrue(Material.objects.get(code="PTH-25").prices.exists())   # 紀錄保留
+        self.assertNotIn("PTH-15", self._rows(self._sheet()[1]))               # 範本不再列出
+        self.assertTrue(Material.objects.get(code="PTH-15").prices.exists())   # 紀錄保留
 
     def test_price_only_user_cannot_change_materials(self):
         from django.contrib.auth.models import Permission
@@ -314,7 +315,7 @@ class AdminAndImportTests(TestCase):
         wb, ws = self._sheet(user)
         rows = self._rows(ws)
         self._set_row(ws, rows["AG-50x50x1.0"], 中文名稱="改名")
-        self._set_row(ws, rows["PTH-25"], 動作="停用")
+        self._set_row(ws, rows["PTH-15"], 動作="停用")
         self._set_row(ws, rows["PTH-09"], 新單價=380)
         r = self._blank_row(ws)
         self._set_row(ws, r, 動作="新增", 編號="NEW-9", 中文名稱="x", 類別="板", 中文計價單位="張", 每單位涵蓋量=1)
@@ -376,7 +377,7 @@ class MaterialLogTests(TestCase):
         wb, ws, rows = self._template()
         ws.cell(rows["AG-50x50x1.0"], C["中文名稱"]).value = "鍍鋅角鐵"
         ws.cell(rows["PTH-09"], C["新單價"]).value = 380
-        ws.cell(rows["PTH-25"], C["動作"]).value = "停用"
+        ws.cell(rows["PTH-15"], C["動作"]).value = "停用"
         r = ws.max_row + 1
         for h, v in {"編號": "DURA-12.0", "中文名稱": "Durasteel Panel", "類別": "板", "中文計價單位": "件",
                      "每單位涵蓋量": 2.88}.items():
@@ -403,7 +404,7 @@ class MaterialLogTests(TestCase):
         price = self._logs("PTH-09", source=MaterialLog.EXCEL)[0]
         self.assertEqual(price.action, MaterialLog.PRICE)
         self.assertEqual(self._changes(price)["unit_price"], ("350", "380"))
-        self.assertEqual(self._logs("PTH-25", source=MaterialLog.EXCEL)[0].action, MaterialLog.DEACTIVATED)
+        self.assertEqual(self._logs("PTH-15", source=MaterialLog.EXCEL)[0].action, MaterialLog.DEACTIVATED)
         created = self._logs("DURA-12.0")[0]
         self.assertEqual((created.action, created.source), (MaterialLog.CREATED, MaterialLog.EXCEL))
         self.assertEqual(self._changes(created)["coverage"], ("", "2.88"))

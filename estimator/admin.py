@@ -257,6 +257,8 @@ class SystemComponentInline(admin.TabularInline):
             text += tr("（跨度 {s} m）", s=self._num(p["part"].span_m))
             if obj.method in ("RHS", "MCHANNEL", "TOPHAT"):
                 text += f" · {p['material'].code}"
+        elif p["part"] is not None and obj.system.is_vent_duct:
+            text += f"（{p['part'].label()}）"
         elif p["part"] is not None:
             text += tr("（牆高 {h} m、{s} N/mm²）", h=self._num(p["part"].height_m), s=p["part"].stress)
             if obj.method in ("STUD", "TRACK"):

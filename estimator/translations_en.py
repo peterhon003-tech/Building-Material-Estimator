@@ -601,6 +601,15 @@ EN = {
     "頂帽槽（按跨度揀）": "Top hat (picked by span)",
     "只有 Ceiling Membrane 系統才可以用「跨度」。": 'Only Ceiling Membrane systems can use "span".',
     "跨度 {s} m": "Span {s} m",
+    # ---------- Vent Duct ----------
+    "風管闊度 (mm)": "Duct width (mm)",
+    "風管高度 (mm)": "Duct height (mm)",
+    "風管尺寸": "Duct size",
+    "闊 {w} mm × 高 {h} mm": "W {w} mm × H {h} mm",
+    "請選擇風管闊度和高度。": "Please choose the duct width and height.",
+    "風管尺寸超出報告範圍（闊 ≤3660 mm、高 ≤2440 mm），請重新選擇。":
+        "The duct size is outside the report (width ≤3660 mm, height ≤2440 mm). Please choose again.",
+    "只有 Vent Duct 系統才可以用「{v}」。": 'Only Vent Duct systems can use "{v}".',
     "請選擇跨度。": "Please choose the span.",
     "跨度不在這個系統的選項內，請重新選擇。": "The span is not an option for this system. Please choose again.",
     "{q} m/m² × {w} ÷ {cov} m/{unit}": "{q} m/m² × {w} ÷ {cov} m/{unit}",

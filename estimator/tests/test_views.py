@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import translation
 
 from .. import calc, services
 from .. import price_import as importer
@@ -33,8 +34,9 @@ class SeedAndViewTests(TestCase):
     def test_seed_is_idempotent(self):
         call_command("seed_data", verbosity=0)
         # Promat Ceiling + Gas Pipe 各 1 / 2 / 4 小時、Ceiling Membrane System 1–3，
-        # 加 Durasteel Ceiling + Gas Pipe 各 1 / 2 / 4 小時（所需材料由 seed_data 建立）
-        self.assertEqual(FireSystem.objects.count(), 15)
+        # 加 Durasteel Ceiling + Gas Pipe 各 1 / 2 / 4 小時、PROMATECT-H 風管 2 / 4 小時
+        # （所需材料由 seed_data 建立）
+        self.assertEqual(FireSystem.objects.count(), 17)
         self.assertEqual(MaterialPrice.objects.filter(material__code="PTH-09").count(), 1)
 
     def test_two_hour_result(self):
@@ -230,7 +232,7 @@ class SystemTypeTests(TestCase):
         return {l.item_no: l for l in r.lines}, r
 
     def test_type_choices_order(self):
-        self.assertEqual([v for v, _ in FireSystem.TYPE_CHOICES], [1, 3, 4, 2, 5, 6, 7])
+        self.assertEqual([v for v, _ in FireSystem.TYPE_CHOICES], [1, 3, 4, 2, 5, 6, 7, 8])
         self.assertEqual(dict(FireSystem.TYPE_CHOICES)[1], "Enclosure for Ceiling")
 
     def test_ceiling_steel_quantities(self):

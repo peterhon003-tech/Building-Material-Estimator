@@ -17,6 +17,8 @@ from estimator.seeds.durasteel import required_codes as durasteel_codes
 from estimator.seeds.membrane import MATERIALS as MEMBRANE_MATERIALS, MEMBRANES
 from estimator.seeds.membrane import required_codes as membrane_codes
 from estimator.seeds.partition import PARTITIONS, required_codes
+from estimator.seeds.vent_duct import MATERIALS as VENT_DUCT_MATERIALS, VENT_DUCTS
+from estimator.seeds.vent_duct import required_codes as vent_duct_codes
 
 ESTIMATOR_GROUP = "估價員"
 ESTIMATOR_PERMS = ["view_material", "view_materialprice"]
@@ -74,6 +76,10 @@ class Command(BaseCommand):
     def _seed_durasteel(self, verbosity=1):
         """Durasteel Enclosure（Ceiling、Gas Pipe）：同上，只新增，不覆蓋。"""
         return self._seed_recipes(DURASTEEL_MATERIALS, DURASTEEL, durasteel_codes, "Durasteel", verbosity)
+
+    def _seed_vent_ducts(self, verbosity=1):
+        """PROMATECT-H 風管（FSRG 2024/004/001）：同上，只新增，不覆蓋。"""
+        return self._seed_recipes(VENT_DUCT_MATERIALS, VENT_DUCTS, vent_duct_codes, "Vent Duct", verbosity)
 
     def _seed_recipes(self, material_rows, specs, codes_for, label, verbosity=1):
         """先建立未有的材料（不設價錢），再建立未有的系統（連 RHS 表，如有）。已有的一律不覆蓋。"""
@@ -170,6 +176,9 @@ class Command(BaseCommand):
         ds_m, ds_s = self._seed_durasteel(options.get("verbosity", 1))
         new_m += ds_m
         new_s += ds_s
+        vd_m, vd_s = self._seed_vent_ducts(options.get("verbosity", 1))
+        new_m += vd_m
+        new_s += vd_s
 
         # 英文名稱：只填空白的欄位，不覆蓋管理員已修改的內容
         new_en = 0
