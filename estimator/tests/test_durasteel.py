@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import translation
 
 from .. import calc, services
 from .. import price_import as importer
@@ -24,6 +25,12 @@ class DurasteelTests(TestCase):
         call_command("seed_data", verbosity=0)
         cls.user = User.objects.create_user("ds_est", password="pw-12345-x")
         cls.user.groups.add(Group.objects.get(name="估價員"))
+
+    def setUp(self):
+        # 項目名稱用中文比對：其他測試可能留下英文，所以每個測試都切回中文
+        lang = translation.override("zh-hant")
+        lang.__enter__()
+        self.addCleanup(lang.__exit__, None, None, None)
 
     def _calc(self, system_type, hours, area=None):
         s = FireSystem.objects.get(brand="DURASTEEL", system_type=system_type, fire_rating_hours=hours)
