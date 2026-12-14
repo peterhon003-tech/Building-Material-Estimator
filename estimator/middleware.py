@@ -40,8 +40,9 @@ class UserLanguageMiddleware:
 
     def __call__(self, request):
         lang = user_language(request)
-        translation.activate(lang)
         request.LANGUAGE_CODE = lang
-        response = self.get_response(request)
+        # override：處理完這個請求就還原語言，不會留給同一線程的下一個請求或測試
+        with translation.override(lang):
+            response = self.get_response(request)
         response.headers.setdefault("Content-Language", lang)
         return response
