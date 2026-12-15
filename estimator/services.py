@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from . import calc, formula, membrane, partition
+from . import calc, formula, membrane, partition, vent_duct
 from .i18n import EN_CODE, current_language, tr
 from .models import FireSystem, Material
 
@@ -42,6 +42,37 @@ class SpanInput:
         return tr("跨度 {s} m", s=f"{self.span_m.normalize():f}")
 
 
+@dataclass
+class DuctInput:
+    """Vent Duct 的闊度和高度範圍（上限 mm）。
+
+    沿用 Partition 的位置儲存（網址參數 height = 風管高度、stress = 風管闊度，計價紀錄、報價），
+    所以不用另加欄位。
+    """
+    height_mm: int                      # 高度範圍上限 (mm)
+    stress: int                         # 闊度範圍上限 (mm)
+
+    @property
+    def width_mm(self):
+        return self.stress
+
+    def label(self):
+        return tr("闊 {w} mm × 高 {h} mm",
+                  w=vent_duct.range_text(self.width_mm, vent_duct.WIDTHS),
+                  h=vent_duct.range_text(self.height_mm, vent_duct.HEIGHTS))
+
+
+def parse_duct(width, height):
+    """讀取並檢查 Vent Duct 的闊度和高度範圍。傳回 (DuctInput 或 None, 錯誤訊息)。"""
+    try:
+        width, height = int(width), int(height)
+    except (TypeError, ValueError):
+        return None, tr("請選擇風管闊度和高度。")
+    if width not in vent_duct.WIDTHS or height not in vent_duct.HEIGHTS:
+        return None, tr("風管尺寸超出報告範圍（闊 ≤3660 mm、高 ≤2440 mm），請重新選擇。")
+    return DuctInput(height, width), ""
+
+
 def parse_span(system, span):
     """讀取並檢查 Ceiling Membrane 的跨度。傳回 (SpanInput 或 None, 錯誤訊息)。"""
     try:
@@ -61,6 +92,8 @@ def parse_partition(system, height, stress):
     """
     if system is not None and system.is_membrane:
         return parse_span(system, height)
+    if system is not None and system.is_vent_duct:
+        return parse_duct(stress, height)
     if system is None or not system.is_partition:
         return None, ""
     try:
@@ -297,10 +330,30 @@ def _span_missing(c, ctx):
             and _span_pick(c, ctx) is None)
 
 
+@dataclass
+class _DuctCtx:
+    """Vent Duct 計算時共用的資料。"""
+    part: "DuctInput | None"
+
+
+def _duct_ctx(system, part):
+    if not system.is_vent_duct:
+        return None
+    return _DuctCtx(part=part)
+
+
+def _context(system, part):
+    return _height_ctx(system, part) or _span_ctx(system, part) or _duct_ctx(system, part)
+
+
 def _formula_values(c, m, ctx, w=None):
     """公式變數的數值（中文名稱）。沒有的變數為 None（用到就變成待定）。w：代替組件的損耗 %。"""
     height = ctx.part.height_m if isinstance(ctx, _HeightCtx) and ctx.part is not None else None
     span = ctx.part.span_m if isinstance(ctx, _SpanCtx) and ctx.part is not None else None
+    if isinstance(ctx, _DuctCtx) and ctx.part is not None:
+        duct = vent_duct.values(ctx.part.width_mm, ctx.part.height_mm)
+    else:
+        duct = {k: None for k in formula.DUCT_VARIABLES}
     if c.method == calc.STUD:
         spacing = _stud_spacing(c)
     elif c.method in (calc.RHS, calc.TOPHAT):
@@ -309,7 +362,7 @@ def _formula_values(c, m, ctx, w=None):
         spacing = c.spacing_m
     return {"層數": c.layers or 1, "涵蓋量": m.coverage or None, "間距": spacing,
             "每平方米數量": c.fixed_qty_per_sqm, "損耗": (c.wastage_pct or 0) if w is None else w,
-            "牆高": height, "跨度": span}
+            "牆高": height, "跨度": span, **duct}
 
 
 def _qty(c, m, ctx, w=None):
@@ -357,10 +410,12 @@ def formula_preview(c, ctx_cache=None):
         spans = system.span_options()
         if spans:
             part = SpanInput(spans[0])
+    elif system.is_vent_duct:
+        part = DuctInput(vent_duct.HEIGHTS[0], vent_duct.WIDTHS[0])
     if ctx_cache is not None and system.pk in ctx_cache:
         ctx = ctx_cache[system.pk]
     else:
-        ctx = _height_ctx(system, part) or _span_ctx(system, part)
+        ctx = _context(system, part)
         if ctx_cache is not None:
             ctx_cache[system.pk] = ctx
     m = _material_for(c, ctx)
@@ -476,7 +531,7 @@ def calculate(system, on_date=None, include_prices=True, area=None, with_options
     on_date = on_date or date.today()
     result = Result(system=system, on_date=on_date, include_prices=include_prices, area=area, partition=part)
     price_of = _price_lookup(on_date, include_prices)
-    ctx = _height_ctx(system, part) or _span_ctx(system, part)
+    ctx = _context(system, part)
     if isinstance(ctx, _HeightCtx) and ctx.choice is not None:
         result.stud = ctx.choice.material.display_name()
     by_category = {}

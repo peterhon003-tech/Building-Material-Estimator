@@ -24,6 +24,10 @@ def _partition_info(result, t):
     part = getattr(result, "partition", None)
     if not part:
         return []
+    if result.system.is_vent_duct:
+        from .vent_duct import HEIGHTS, WIDTHS, range_text
+        return [(t("風管闊度 (mm)"), range_text(part.stress, WIDTHS)),
+                (t("風管高度 (mm)"), range_text(part.height_mm, HEIGHTS))]
     if result.system.is_membrane:
         rows = [(t("RHS 跨度"), f"{part.height_mm} mm")]
         if not getattr(result, "adjusted", False):

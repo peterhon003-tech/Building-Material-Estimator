@@ -21,6 +21,7 @@ from django.views.decorators.http import require_POST
 from . import price_import as importer
 from .export import build_calc_xlsx
 from . import services
+from . import vent_duct
 from .hooks import calculation_done
 from .forms import MaterialForm, PriceForm, PriceImportForm
 from .i18n import LANGUAGE_CODES, all_languages, tr
@@ -128,6 +129,9 @@ def calculator(request):
         "partition_types": [str(t) for t in FireSystem.PARTITION_TYPES],
         "span_choices": services.span_choices(),
         "membrane_types": [str(t) for t in FireSystem.MEMBRANE_TYPES],
+        "duct_types": [str(t) for t in FireSystem.VENT_DUCT_TYPES],
+        "duct_widths": [(str(w), vent_duct.range_text(w, vent_duct.WIDTHS)) for w in vent_duct.WIDTHS],
+        "duct_heights": [(str(h), vent_duct.range_text(h, vent_duct.HEIGHTS)) for h in vent_duct.HEIGHTS],
         "result": result,
         "report_links": _report_links(request, result),
         "not_available": not_available,
@@ -171,6 +175,8 @@ def _xlsx_response(content, system, with_prices, on_date, adjusted=False, part=N
     type_name = dict(FireSystem.TYPE_CHOICES)[system.system_type].replace(" ", "-")
     if part and system.is_membrane:
         size = f"-span{part.height_mm}"
+    elif part and system.is_vent_duct:
+        size = f"-W{part.stress}-H{part.height_mm}"
     else:
         size = f"-H{part.height_mm}-{part.stress}" if part else ""
     filename = (f"{system.brand}-{type_name}-"

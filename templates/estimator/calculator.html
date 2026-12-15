@@ -35,6 +35,18 @@
         <option value="">{% t "請選擇" %}</option>
       </select>
     </label>
+    <label class="duct-only" hidden>{% t "風管闊度 (mm)" %}
+      <select name="stress" id="duct_width">
+        <option value="">{% t "請選擇" %}</option>
+        {% for v, label in duct_widths %}<option value="{{ v }}" {% if selected.stress == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="duct-only" hidden>{% t "風管高度 (mm)" %}
+      <select name="height" id="duct_height">
+        <option value="">{% t "請選擇" %}</option>
+        {% for v, label in duct_heights %}<option value="{{ v }}" {% if selected.height == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
     <label>{% t "4. 總面積 (m²)" %}<span class="muted" style="font-size:12px">{% t "可選，留空只計每 m²" %}</span>
       <input type="number" name="area" id="area" min="0" step="0.01" placeholder="{% t "例如 120" %}" value="{{ area_raw }}" style="width:140px">
     </label>
@@ -78,7 +90,7 @@
   <p class="muted" style="margin:0">
     F.R.R. {{ result.system.frr_label }} · {% t "測試報告" %} {{ result.system.report_no }}{% for r in report_links %} <a href="{% url 'report_pdf' r.pk %}" target="_blank" rel="noopener" title="{{ r.label }}">{% t "查看報告" %}</a>{% endfor %} ·
     {% if result.system.overall_thickness_mm %}{% t "系統總厚度" %} {{ result.system.overall_thickness_mm }}mm ·{% endif %}
-    {% if result.partition and result.system.is_membrane %}<strong>RHS：{% if result.rhs %}{{ result.rhs }}{% else %}{% t "材料表沒有合用的 RHS" %}{% endif %}</strong> ·{% elif result.partition %}<strong>Stud：{% if result.stud %}{{ result.stud }}{% else %}{% t "材料表沒有合用的槽鐵" %}{% endif %}</strong> ·{% endif %}
+    {% if result.partition and result.system.is_membrane %}<strong>RHS：{% if result.rhs %}{{ result.rhs }}{% else %}{% t "材料表沒有合用的 RHS" %}{% endif %}</strong> ·{% elif result.partition and result.system.is_vent_duct %}<strong>{% t "風管尺寸" %}：{{ result.partition.label }}</strong> ·{% elif result.partition %}<strong>Stud：{% if result.stud %}{{ result.stud }}{% else %}{% t "材料表沒有合用的槽鐵" %}{% endif %}</strong> ·{% endif %}
     {% if can_see_price %}{% t "價錢日期" %} {{ result.on_date|date:"Y-m-d" }}{% endif %}
     {% if result.area %} · <strong>{% t "總面積" %} {{ result.area|floatformat:2 }} m²</strong>{% endif %}<br>
     {% t "圖則：" %}{{ result.system.drawing_ref }}
@@ -103,6 +115,7 @@
 {% endif %}
 
 {% include "includes/sort_hint.html" with table="calc-table" calc_note=True %}
+<div class="table-scroll">
 <table id="calc-table" data-multisort="client" data-sort-id="calc">
   <thead>
     <tr>
@@ -147,6 +160,7 @@
   </tfoot>
   {% endif %}
 </table>
+</div>
 {% if result.area %}
 <p class="muted">{% t "訂購數量 = 總用量向上進位至整數（張、支、件、粒）；總價按總用量計算，未按訂購數量進位。" %}</p>
 {% endif %}
@@ -185,6 +199,7 @@
 {{ partition_types|json_script:"partition-types" }}
 {{ span_choices|json_script:"span-choices" }}
 {{ membrane_types|json_script:"membrane-types" }}
+{{ duct_types|json_script:"duct-types" }}
 <script>
 (function () {
   const avail = JSON.parse(document.getElementById("availability").textContent);
@@ -198,6 +213,10 @@
   // Ceiling Membrane：同一個選單改為 RHS 跨度（沿用網址參數 height）
   const schoices = JSON.parse(document.getElementById("span-choices").textContent);
   const mtypes = JSON.parse(document.getElementById("membrane-types").textContent);
+  // Vent Duct：闊度、高度範圍（沿用網址參數 stress = 闊度、height = 高度）
+  const dtypes = JSON.parse(document.getElementById("duct-types").textContent);
+  const ductWidth = document.getElementById("duct_width");
+  const ductHeight = document.getElementById("duct_height");
   const stress = document.getElementById("stress");
   const height = document.getElementById("height");
   const heightLabel = document.getElementById("height-label");
@@ -206,6 +225,10 @@
   function refreshPartition() {
     const isPart = ptypes.includes(type.value);
     const isSpan = mtypes.includes(type.value);
+    const isDuct = dtypes.includes(type.value);
+    document.querySelectorAll(".duct-only").forEach(function (el) { el.hidden = !isDuct; });
+    ductWidth.disabled = ductHeight.disabled = !isDuct;   // 不是 Vent Duct 時不送出
+    ductWidth.required = ductHeight.required = isDuct;
     document.querySelectorAll(".partition-only").forEach(function (el) { el.hidden = !isPart; });
     document.querySelectorAll(".dimension-only").forEach(function (el) { el.hidden = !(isPart || isSpan); });
     heightLabel.textContent = isSpan ? heightLabel.dataset.span : heightLabel.dataset.wall;

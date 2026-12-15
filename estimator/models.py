@@ -105,9 +105,10 @@ class FireSystem(models.Model):
     TYPE_CHOICES = [(1, "Enclosure for Ceiling"), (3, "Enclosure for Gas Pipe"),
                     (4, "Partition Promina"), (2, "Partition Promat-H"),
                     (5, "Ceiling Membrane System 1"), (6, "Ceiling Membrane System 2"),
-                    (7, "Ceiling Membrane System 3")]
+                    (7, "Ceiling Membrane System 3"), (8, "Vent Duct")]
     PARTITION_TYPES = (2, 4)          # 要選牆高和 stud 屈服強度
     MEMBRANE_TYPES = (5, 6, 7)        # 要選 RHS 跨度（見 membrane.py）
+    VENT_DUCT_TYPES = (8,)            # 要選風管闊度和高度範圍（見 vent_duct.py）
     HOURS_CHOICES = [(1, tl("1 小時")), (2, tl("2 小時")), (4, tl("4 小時"))]
 
     brand = models.CharField(tl("品牌"), max_length=20, choices=BRAND_CHOICES)
@@ -145,6 +146,10 @@ class FireSystem(models.Model):
     @property
     def is_membrane(self):
         return self.system_type in self.MEMBRANE_TYPES
+
+    @property
+    def is_vent_duct(self):
+        return self.system_type in self.VENT_DUCT_TYPES
 
     def span_table(self):
         """RHS 跨度表（membrane.SpanRule 清單）。"""
@@ -286,7 +291,9 @@ class SystemComponent(models.Model):
             system = getattr(self, "system", None) if self.system_id else None
             allow_height = system.is_partition if system else True
             allow_span = system.is_membrane if system else True
-            problem = check(self.formula, allow_height=allow_height, allow_span=allow_span)
+            allow_duct = system.is_vent_duct if system else True
+            problem = check(self.formula, allow_height=allow_height, allow_span=allow_span,
+                            allow_duct=allow_duct)
             if problem:
                 template, kwargs = problem
                 raise ValidationError({"formula": tr(template, **kwargs)})
