@@ -115,6 +115,7 @@
 {% endif %}
 
 {% include "includes/sort_hint.html" with table="calc-table" calc_note=True %}
+<div class="table-scroll">
 <table id="calc-table" data-multisort="client" data-sort-id="calc">
   <thead>
     <tr>
@@ -159,6 +160,7 @@
   </tfoot>
   {% endif %}
 </table>
+</div>
 {% if result.area %}
 <p class="muted">{% t "訂購數量 = 總用量向上進位至整數（張、支、件、粒）；總價按總用量計算，未按訂購數量進位。" %}</p>
 {% endif %}

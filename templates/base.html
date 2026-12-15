@@ -15,7 +15,9 @@
     header nav { display:flex; gap:16px; flex:1; }
     header nav a { opacity:.8; } header nav a:hover, header nav a.on { opacity:1; text-decoration:underline; }
     header form { margin:0; } header button { background:none; border:1px solid #57606a; color:#fff; padding:4px 10px; border-radius:6px; cursor:pointer; }
-    .wrap { max-width:1150px; margin:0 auto; padding:0 20px; }
+    .wrap { max-width:1600px; margin:0 auto; padding:0 20px; }
+    /* 很闊的表（例如計價結果）在細螢幕上只在表內左右捲動，不會凸出置中的內容範圍 */
+    .table-scroll { overflow-x:auto; }
     main { padding:24px 0 48px; }
     h1 { font-size:22px; margin:0 0 16px; }
     h2 { font-size:18px; margin:24px 0 8px; }
