@@ -246,8 +246,24 @@
       o.textContent = (mm / 1000).toFixed(mm % 100 ? 2 : 1) + " m";
       height.appendChild(o);
     }
-    height.value = list.map(String).includes(keep) ? keep : "";
+    // 預設揀最小的牆高 / RHS 跨度（之前已揀、仍然有效的值會保留）
+    height.value = list.map(String).includes(keep) ? keep
+      : (list.length ? String(Math.min.apply(null, list.map(Number))) : "");
     wantHeight = "";
+    // Vent Duct：未揀闊度 / 高度範圍時，預設揀最小的範圍
+    if (isDuct) {
+      if (!ductWidth.value) ductWidth.value = smallestOption(ductWidth);
+      if (!ductHeight.value) ductHeight.value = smallestOption(ductHeight);
+    }
+  }
+
+  function smallestOption(sel) {
+    let best = "";
+    for (const o of sel.options) {
+      if (!o.value || o.disabled) continue;
+      if (best === "" || Number(o.value) < Number(best)) best = o.value;
+    }
+    return best;
   }
 
   const PICK = "{% filter escapejs %}{% t "請選擇" %}{% endfilter %}";
