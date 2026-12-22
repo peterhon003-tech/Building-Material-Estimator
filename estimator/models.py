@@ -4,7 +4,7 @@ from django.conf import settings
 from django.db import models
 
 from . import calc
-from .i18n import EN_CODE, LANGUAGES, current_language, localized, tl, tr
+from .i18n import EN_CODE, LANGUAGES, ZH_HANS, current_language, localized, tl, to_simplified, tr
 
 
 class Material(models.Model):
@@ -137,7 +137,16 @@ class FireSystem(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.get_brand_display()} · {self.get_system_type_display()} · {self.get_fire_rating_hours_display()}"
+        return f"{self.get_brand_display()} · {self.type_name()} · {self.get_fire_rating_hours_display()}"
+
+    def type_name(self, lang=None):
+        """系統類型名稱：用「系統名稱」頁設定的名稱；未設定就用 TYPE_CHOICES 的預設名稱。"""
+        return SystemTypeName.name_for(self.system_type, lang)
+
+    @classmethod
+    def default_type_name(cls, system_type):
+        """TYPE_CHOICES 的預設（英文）名稱，例如 Excel 檔案名稱用。"""
+        return dict(cls.TYPE_CHOICES).get(system_type, str(system_type))
 
     @property
     def is_partition(self):
@@ -173,6 +182,66 @@ class FireSystem(models.Model):
         if raw:
             return sorted({int(h) for h in raw})
         return sorted({r.max_height_mm for r in self.stud_rules.all() if r.yield_stress == stress})
+
+
+def pick_type_name(default, name_zh="", name_en="", lang=None):
+    """系統類型名稱的顯示規則。
+
+    - 兩個名稱都空 → 預設名稱（TYPE_CHOICES）
+    - 繁體：中文名稱，空就用英文名稱
+    - 簡體：同繁體，再自動轉成簡體
+    - 英文：英文名稱，空就用中文名稱
+    """
+    name_zh = (name_zh or "").strip()
+    name_en = (name_en or "").strip()
+    if not name_zh and not name_en:
+        return default
+    lang = lang or current_language()
+    if lang == EN_CODE:
+        return name_en or name_zh
+    name = name_zh or name_en
+    return to_simplified(name) if lang == ZH_HANS else name
+
+
+class SystemTypeName(models.Model):
+    """系統類型的名稱：每個類型一行，改一次，所有品牌和耐火時間的這個類型都一齊改名。
+
+    名稱留空就用 TYPE_CHOICES 的預設名稱。不可刪除（清空名稱就會用回預設）。
+    已儲存的計價紀錄和報價保留當時的名稱，不受影響。
+    """
+
+    system_type = models.PositiveSmallIntegerField(tl("類型編號"), choices=FireSystem.TYPE_CHOICES, unique=True)
+    name_zh = models.CharField(tl("中文名稱"), max_length=100, blank=True,
+                               help_text=tl("留空就用預設名稱"))
+    name_en = models.CharField(tl("英文名稱"), max_length=100, blank=True,
+                               help_text=tl("英文介面使用；留空就用中文名稱"))
+
+    class Meta:
+        ordering = ["system_type"]
+        verbose_name = tl("系統名稱")
+        verbose_name_plural = tl("系統名稱")
+
+    def __str__(self):
+        return self.display_name()
+
+    def default_name(self):
+        return FireSystem.default_type_name(self.system_type)
+
+    def display_name(self, lang=None):
+        return pick_type_name(self.default_name(), self.name_zh, self.name_en, lang)
+
+    @classmethod
+    def name_for(cls, system_type, lang=None):
+        """一個類型的顯示名稱（查一次資料庫）。"""
+        row = cls.objects.filter(system_type=system_type).values_list("name_zh", "name_en").first()
+        return pick_type_name(FireSystem.default_type_name(system_type), *(row or ("", "")), lang=lang)
+
+    @classmethod
+    def choices(cls, lang=None):
+        """所有類型的 (編號, 顯示名稱)，次序跟 TYPE_CHOICES；只查一次資料庫。"""
+        rows = {t: (zh, en) for t, zh, en in cls.objects.values_list("system_type", "name_zh", "name_en")}
+        return [(value, pick_type_name(label, *rows.get(value, ("", "")), lang=lang))
+                for value, label in FireSystem.TYPE_CHOICES]
 
 
 class StudRule(models.Model):

@@ -633,4 +633,10 @@ EN = {
     "天花膜安裝人工（4 小時）": "Ceiling membrane installation labour (4 hr)",
     "請先選擇品牌": "Choose a brand first",
     "請先選擇系統": "Choose a system first",
+    # ---------- 系統名稱（系統管理）----------
+    "系統名稱": "System names",
+    "類型編號": "Type no.",
+    "預設名稱": "Default name",
+    "留空就用預設名稱": "Leave blank to use the default name",
+    "英文介面使用；留空就用中文名稱": "Used in the English interface; leave blank to use the Chinese name",
 }

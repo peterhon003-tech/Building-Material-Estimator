@@ -26,7 +26,8 @@ from .forms import MaterialForm, PriceForm, PriceImportForm
 from .i18n import LANGUAGE_CODES, all_languages, tr
 from .middleware import SESSION_KEY as LANGUAGE_SESSION_KEY
 from . import audit, sorting
-from .models import FireSystem, ImportBatch, Material, MaterialLog, MaterialPrice, StudRule, SystemComponent
+from .models import (FireSystem, ImportBatch, Material, MaterialLog, MaterialPrice, StudRule, SystemComponent,
+                     SystemTypeName)
 from .partition import DEFAULT_STRESS
 
 IMPORT_SESSION_KEY = "price_import_rows"
@@ -118,7 +119,8 @@ def calculator(request):
     shown_types = set(FireSystem.objects.filter(active=True).values_list("system_type", flat=True))
     return render(request, "estimator/calculator.html", {
         "brands": FireSystem.BRAND_CHOICES,
-        "types": [(v, label) for v, label in FireSystem.TYPE_CHOICES if v in shown_types],
+        # 名稱用「系統名稱」頁的設定（未設定 = 預設名稱），次序跟 TYPE_CHOICES
+        "types": [(v, label) for v, label in SystemTypeName.choices() if v in shown_types],
         "hours_choices": FireSystem.HOURS_CHOICES,
         "stress_choices": StudRule.STRESS_CHOICES,
         "selected": {"brand": brand, "system_type": system_type, "hours": hours,
@@ -170,7 +172,8 @@ def calculator_export(request):
 def _xlsx_response(content, system, with_prices, on_date, adjusted=False, part=None):
     kind = "price" if with_prices else "material"
     extra = "-adjusted" if adjusted else ""
-    type_name = dict(FireSystem.TYPE_CHOICES)[system.system_type].replace(" ", "-")
+    # 檔案名稱刻意用 TYPE_CHOICES 的英文預設名稱，不用「系統名稱」頁的名稱（避免中文檔名問題）
+    type_name = FireSystem.default_type_name(system.system_type).replace(" ", "-")
     if part and system.is_membrane:
         size = f"-span{part.height_mm}"
     elif part and system.is_vent_duct:

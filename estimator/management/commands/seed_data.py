@@ -10,7 +10,7 @@ from django.db import transaction
 
 from estimator.audit import log_created
 from estimator.models import (FireSystem, Material, MaterialLog, MaterialPrice, SpanRule, StudRule,
-                              SystemComponent)
+                              SystemComponent, SystemTypeName)
 from estimator.seeds.promat_enclosure import COMPONENTS_EN, DRAWING, MATERIALS, MATERIALS_EN, NOTES_EN, SYSTEMS, UNITS_EN
 from estimator.seeds.durasteel import DURASTEEL, MATERIALS as DURASTEEL_MATERIALS
 from estimator.seeds.durasteel import required_codes as durasteel_codes
@@ -211,6 +211,10 @@ class Command(BaseCommand):
             if changed:
                 c.save(update_fields=changed)
                 new_en += 1
+
+        # 系統名稱：每個類型確保有一行（名稱留空 = 用預設名稱）；日後新增類型會自動出現，已有的不覆蓋
+        for value, _ in FireSystem.TYPE_CHOICES:
+            SystemTypeName.objects.get_or_create(system_type=value)
 
         for name, perms in [(ESTIMATOR_GROUP, ESTIMATOR_PERMS),
                             (PRICE_MANAGER_GROUP, PRICE_MANAGER_PERMS)]:
