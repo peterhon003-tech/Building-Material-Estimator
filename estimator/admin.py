@@ -200,7 +200,7 @@ class SystemComponentInline(admin.TabularInline):
     extra = 0
     autocomplete_fields = ["material"]
     fields = ["item_no", "description", "description_en", "material", "material_data", "method", "layers",
-              "spacing_m", "fixed_qty_per_sqm", "wastage_pct", "default_formula_display", "formula",
+              "spacing_m", "fixed_qty_per_sqm", "wastage_pct", "duct_side", "auto_size", "default_formula_display", "formula",
               "formula_values", "qty_preview", "note", "note_en"]
     readonly_fields = ["material_data", "default_formula_display", "formula_values", "qty_preview"]
 

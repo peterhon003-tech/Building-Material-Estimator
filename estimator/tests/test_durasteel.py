@@ -41,7 +41,7 @@ class DurasteelTests(TestCase):
         return next(l for l in r.lines if l.description == description)
 
     def test_systems_created(self):
-        ds = FireSystem.objects.filter(brand="DURASTEEL")
+        ds = FireSystem.objects.filter(brand="DURASTEEL").exclude(system_type=8)   # 風管見 test_durasteel_vent_duct
         self.assertEqual(sorted(ds.values_list("system_type", "fire_rating_hours")),
                          [(1, 1), (1, 2), (1, 4), (3, 1), (3, 2), (3, 4)])
         self.assertTrue(all(s.report_no == "R22M15-1A" for s in ds))

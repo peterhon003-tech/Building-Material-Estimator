@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from . import calc, formula, membrane, partition, vent_duct
+from . import calc, duct_supports, formula, membrane, partition, vent_duct
 from .i18n import EN_CODE, current_language, tr
 from .models import FireSystem, Material
 
@@ -44,33 +44,65 @@ class SpanInput:
 
 @dataclass
 class DuctInput:
-    """Vent Duct 的闊度和高度範圍（上限 mm）。
+    """Vent Duct 的闊度和高度範圍（上限 mm）；Durasteel 另有火向 side（A = 火在外、B = 火在內）。
 
-    沿用 Partition 的位置儲存（網址參數 height = 風管高度、stress = 風管闊度，計價紀錄、報價），
-    所以不用另加欄位。
+    沿用 Partition 的位置儲存（網址參數 height = 風管高度、stress = 風管闊度，計價紀錄、報價）；
+    火向用網址參數 side。
     """
     height_mm: int                      # 高度範圍上限 (mm)
     stress: int                         # 闊度範圍上限 (mm)
+    side: str = ""                      # "" / "A" / "B"
+    brand: str = vent_duct.PROMAT
 
     @property
     def width_mm(self):
         return self.stress
 
     def label(self):
-        return tr("闊 {w} mm × 高 {h} mm",
-                  w=vent_duct.range_text(self.width_mm, vent_duct.WIDTHS),
-                  h=vent_duct.range_text(self.height_mm, vent_duct.HEIGHTS))
+        text = tr("闊 {w} mm × 高 {h} mm",
+                  w=vent_duct.range_text(self.width_mm, vent_duct.widths(self.brand)),
+                  h=vent_duct.range_text(self.height_mm, vent_duct.heights(self.brand)))
+        return f"{text} · {tr(vent_duct.side_text(self.side))}" if self.side else text
 
 
-def parse_duct(width, height):
-    """讀取並檢查 Vent Duct 的闊度和高度範圍。傳回 (DuctInput 或 None, 錯誤訊息)。"""
+def parse_duct(width, height, side="", system=None):
+    """讀取並檢查 Vent Duct 的闊度、高度範圍和火向。傳回 (DuctInput 或 None, 錯誤訊息)。"""
+    brand = system.brand if system is not None else vent_duct.PROMAT
     try:
         width, height = int(width), int(height)
     except (TypeError, ValueError):
         return None, tr("請選擇風管闊度和高度。")
-    if width not in vent_duct.WIDTHS or height not in vent_duct.HEIGHTS:
-        return None, tr("風管尺寸超出報告範圍（闊 ≤3660 mm、高 ≤2440 mm），請重新選擇。")
-    return DuctInput(height, width), ""
+    ws, hs = vent_duct.widths(brand), vent_duct.heights(brand)
+    if width not in ws or height not in hs:
+        return None, tr("風管尺寸超出報告範圍（闊 ≤{w} mm、高 ≤{h} mm），請重新選擇。", w=ws[-1], h=hs[-1])
+    side = (side or "").strip().upper()
+    if system is not None and system.has_duct_sides():
+        if side not in vent_duct.SIDE_CODES:
+            return None, tr("請選擇風管火向（Duct A 火在外 / Duct B 火在內）。")
+    else:
+        side = ""
+    return DuctInput(height, width, side, brand), ""
+
+
+def part_params(part):
+    """計價選項 → 網址 / 紀錄用的參數（height、stress，風管另有 side）。"""
+    if part is None:
+        return {"height": None, "stress": None}
+    params = {"height": part.height_mm, "stress": part.stress}
+    if getattr(part, "side", ""):
+        params["side"] = part.side
+    return params
+
+
+def duct_choices():
+    """{brand: {"widths": [[值, 文字], ...], "heights": [...], "sides": [[值, 文字], ...]}}，供計價頁使用。"""
+    data = {}
+    for brand, _ in FireSystem.BRAND_CHOICES:
+        ws, hs = vent_duct.widths(brand), vent_duct.heights(brand)
+        data[brand] = {"widths": [[str(w), vent_duct.range_text(w, ws)] for w in ws],
+                       "heights": [[str(h), vent_duct.range_text(h, hs)] for h in hs],
+                       "sides": [[k, tr(v)] for k, v in vent_duct.SIDES] if vent_duct.needs_side(brand) else []}
+    return data
 
 
 def parse_span(system, span):
@@ -84,7 +116,7 @@ def parse_span(system, span):
     return SpanInput(span), ""
 
 
-def parse_partition(system, height, stress):
+def parse_partition(system, height, stress, side=None):
     """讀取並檢查牆高和屈服強度（來自網址或網頁送來的資料）。
 
     傳回 (PartitionInput 或 None, 錯誤訊息)。不是 Partition 系統 → (None, "")。
@@ -93,7 +125,7 @@ def parse_partition(system, height, stress):
     if system is not None and system.is_membrane:
         return parse_span(system, height)
     if system is not None and system.is_vent_duct:
-        return parse_duct(stress, height)
+        return parse_duct(stress, height, side or "", system)
     if system is None or not system.is_partition:
         return None, ""
     try:
@@ -334,12 +366,20 @@ def _span_missing(c, ctx):
 class _DuctCtx:
     """Vent Duct 計算時共用的資料。"""
     part: "DuctInput | None"
+    hours: int = 0
+
+    def rod_size(self):
+        """Durasteel：按風管重量揀的吊桿尺寸（M 數字），不適用時 None。"""
+        if self.part is None:
+            return None
+        return duct_supports.rod_size(self.part.brand, self.hours, self.part.side,
+                                      self.part.width_mm, self.part.height_mm)
 
 
 def _duct_ctx(system, part):
     if not system.is_vent_duct:
         return None
-    return _DuctCtx(part=part)
+    return _DuctCtx(part=part, hours=system.fire_rating_hours)
 
 
 def _context(system, part):
@@ -351,7 +391,7 @@ def _formula_values(c, m, ctx, w=None):
     height = ctx.part.height_m if isinstance(ctx, _HeightCtx) and ctx.part is not None else None
     span = ctx.part.span_m if isinstance(ctx, _SpanCtx) and ctx.part is not None else None
     if isinstance(ctx, _DuctCtx) and ctx.part is not None:
-        duct = vent_duct.values(ctx.part.width_mm, ctx.part.height_mm)
+        duct = vent_duct.values(ctx.part.width_mm, ctx.part.height_mm, ctx.part.brand)
     else:
         duct = {k: None for k in formula.DUCT_VARIABLES}
     if c.method == calc.STUD:
@@ -411,7 +451,7 @@ def formula_preview(c, ctx_cache=None):
         if spans:
             part = SpanInput(spans[0])
     elif system.is_vent_duct:
-        part = DuctInput(vent_duct.HEIGHTS[0], vent_duct.WIDTHS[0])
+        part = DuctInput(vent_duct.heights(system.brand)[0], vent_duct.widths(system.brand)[0], "", system.brand)
     if ctx_cache is not None and system.pk in ctx_cache:
         ctx = ctx_cache[system.pk]
     else:
@@ -480,7 +520,26 @@ def _material_for(c, ctx):
         return ctx.choice.material
     if c.method in calc.SPAN_METHODS and isinstance(ctx, _SpanCtx) and ctx.part is not None:
         return _span_pick(c, ctx) or c.material
+    if c.auto_size and isinstance(ctx, _DuctCtx):
+        size = ctx.rod_size()
+        if size is not None:
+            found = Material.objects.filter(code=f"FX-M{size}-{c.auto_size}", active=True).first()
+            if found is not None:
+                return found
     return c.material
+
+
+def _duct_note(c, ctx):
+    """Durasteel 風管吊桿 / 膨脹螺栓行的揀選依據。"""
+    if not c.auto_size or not isinstance(ctx, _DuctCtx) or ctx.part is None or ctx.rod_size() is None:
+        return ""
+    r = duct_supports.rod_check(ctx.part.width_mm / 1000, ctx.part.height_mm / 1000, ctx.hours, ctx.part.side)
+    text = tr("按重量揀：每個吊架約 {kg} kg，{n} 支吊桿，每支 {kn} kN；應力 ≤ {lim} N/mm² 要受力面積 ≥ {need} mm² → M{size}",
+              kg=f"{r['hanger_kg']:,.0f}", n=r["rods"], kn=f"{r['tension_n'] / 1000:.2f}", lim=r["limit"],
+              need=f"{r['need_mm2']:.0f}", size=r["size"])
+    if not Material.objects.filter(code=f"FX-M{r['size']}-{c.auto_size}", active=True).exists():
+        text += tr("（材料表沒有 FX-M{size}-{kind}，暫用配方材料）", size=r["size"], kind=c.auto_size)
+    return text
 
 
 def _span_note(c, ctx):
@@ -539,7 +598,10 @@ def calculate(system, on_date=None, include_prices=True, area=None, with_options
         for m in Material.objects.filter(active=True).order_by("code"):
             by_category.setdefault(m.category, []).append(m)
 
+    side = getattr(part, "side", "") if system.is_vent_duct else ""
     for c in system.components.select_related("material").all():
+        if c.duct_side and side and c.duct_side != side:
+            continue                        # 風管：只計所揀火向（Duct A / B）的組件
         m = _material_for(c, ctx)
         qty = _qty(c, m, ctx)
         no_stud = c.method in (calc.STUD, calc.TRACK) and isinstance(ctx, _HeightCtx) and ctx.choice is None
@@ -560,7 +622,8 @@ def calculate(system, on_date=None, include_prices=True, area=None, with_options
         price = None if no_stud else price_of(m)
         unit_price = price.unit_price if price else None
         unit = m.display_unit()
-        note = "；".join(x for x in (c.display_note(), _height_note(c, ctx), _span_note(c, ctx)) if x)
+        note = "；".join(x for x in (c.display_note(), _height_note(c, ctx), _span_note(c, ctx),
+                                    _duct_note(c, ctx)) if x)
         result.lines.append(Line(
             item_no=c.item_no,
             description=c.display_description(),
@@ -666,6 +729,7 @@ def adjust_payload(result, brand, system_type, hours, view):
     return {
         "brand": brand, "system_type": system_type, "hours": hours, "view": view,
         "height": part.height_mm if part else None, "stress": part.stress if part else None,
+        "side": getattr(part, "side", "") if part else "",
         "area": _s(result.area), "show_prices": show, "lines": lines,
         "catalogue": material_catalogue(show, result.on_date),
     }

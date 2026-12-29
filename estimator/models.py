@@ -160,6 +160,10 @@ class FireSystem(models.Model):
     def is_vent_duct(self):
         return self.system_type in self.VENT_DUCT_TYPES
 
+    def has_duct_sides(self):
+        """風管配方有分 Duct A（火在外）/ B（火在內）的組件時，計價要揀火向。"""
+        return self.is_vent_duct and self.components.exclude(duct_side="").exists()
+
     def span_table(self):
         """RHS 跨度表（membrane.SpanRule 清單）。"""
         from .membrane import SpanRule as Rule
@@ -320,6 +324,16 @@ class SystemComponent(models.Model):
         help_text=tl("留空 = 待定（不計入總價）"),
     )
     wastage_pct = models.DecimalField(tl("損耗 %"), max_digits=5, decimal_places=2, default=0)
+    DUCT_SIDE_CHOICES = [("", tl("兩者")), ("A", tl("Duct A（火在外）")), ("B", tl("Duct B（火在內）"))]
+    duct_side = models.CharField(
+        tl("風管火向"), max_length=1, blank=True, default="", choices=DUCT_SIDE_CHOICES,
+        help_text=tl("只用於要揀 Duct A / B 的風管（例如 Durasteel）：留空 = 兩者都用；"
+                     "A = 只在火在外時用；B = 只在火在內時用"))
+    AUTO_SIZE_CHOICES = [("", tl("不用")), ("ROD", tl("吊桿")), ("ANCHOR", tl("膨脹螺栓"))]
+    auto_size = models.CharField(
+        tl("按重量揀尺寸"), max_length=10, blank=True, default="", choices=AUTO_SIZE_CHOICES,
+        help_text=tl("只用於 Durasteel 風管：計價時按風管重量和報告的吊桿應力上限，自動改用合適尺寸的吊桿 / "
+                     "膨脹螺栓（材料編號 FX-M尺寸-ROD / FX-M尺寸-ANCHOR）；找不到時用上面的材料"))
     formula = models.CharField(
         tl("自訂公式"), max_length=200, blank=True,
         help_text=tl("留空 = 用預設公式。計出每 m² 用量（材料單位）。可用變數：層數、涵蓋量、間距、每平方米數量、"

@@ -34,9 +34,9 @@ class SeedAndViewTests(TestCase):
     def test_seed_is_idempotent(self):
         call_command("seed_data", verbosity=0)
         # Promat Ceiling + Gas Pipe 各 1 / 2 / 4 小時、Ceiling Membrane System 1–3，
-        # 加 Durasteel Ceiling + Gas Pipe 各 1 / 2 / 4 小時、PROMATECT-H 風管 2 / 4 小時
-        # （所需材料由 seed_data 建立）
-        self.assertEqual(FireSystem.objects.count(), 17)
+        # 加 Durasteel Ceiling + Gas Pipe 各 1 / 2 / 4 小時、PROMATECT-H 風管 2 / 4 小時、
+        # Durasteel 風管 1 / 2 / 4 小時（所需材料由 seed_data 建立）
+        self.assertEqual(FireSystem.objects.count(), 20)
         self.assertEqual(MaterialPrice.objects.filter(material__code="PTH-09").count(), 1)
 
     def test_two_hour_result(self):

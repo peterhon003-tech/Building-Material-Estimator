@@ -136,7 +136,8 @@ def _source_from_calculator(request):
         raise ValueError(tr("資料格式不正確")) from None
     if not system:
         raise ValueError(tr("請先選擇有效的品牌、系統和耐火時間。"))
-    part, part_error = est_services.parse_partition(system, data.get("height"), data.get("stress"))
+    part, part_error = est_services.parse_partition(system, data.get("height"), data.get("stress"),
+                                                    data.get("side"))
     if part_error:
         raise ValueError(part_error)
     # 價錢權限由伺服器決定：沒有權限或選了「只看材料」，送來的價錢一律忽略

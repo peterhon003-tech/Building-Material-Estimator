@@ -272,7 +272,8 @@ class AdminAndImportTests(TestCase):
         r = self._blank_row(ws)
         self._set_row(ws, r, 動作="新增", 編號="DURA-12.0", 中文名稱="Durasteel Panel", 類別="板",
                       中文計價單位="張", 英文計價單位="pc", 每單位涵蓋量=None)               # 新材料必須填涵蓋量
-        self._set_row(ws, r + 1, 動作="新增", 編號="DURA-9.5", 中文名稱="Durasteel Panel", 類別="板",
+        # 用 seed_data 沒有的編號（DURA-9.5 現已由 Durasteel 風管建立）
+        self._set_row(ws, r + 1, 動作="新增", 編號="DURA-12.5", 中文名稱="Durasteel Panel", 類別="板",
                       中文計價單位="張", 英文計價單位="panel", 每單位涵蓋量=2.88)
         result = self._upload(wb).context["result"]
         self.assertEqual([(row, "每單位涵蓋量" in msg) for row, msg in result.errors], [(r, True)])
@@ -281,7 +282,7 @@ class AdminAndImportTests(TestCase):
         pth = Material.objects.get(code="PTH-09")
         self.assertEqual((pth.unit, pth.unit_en), ("張", "pc"))
         self.assertEqual(Material.objects.get(code="AG-50x50x1.0").coverage, Decimal("2.4400"))
-        dura = Material.objects.get(code="DURA-9.5")
+        dura = Material.objects.get(code="DURA-12.5")
         self.assertEqual((dura.unit, dura.unit_en), ("張", "panel"))
         self.assertEqual(dura.display_unit("en"), "panel")
         self.assertEqual(dura.display_unit("zh-hant"), "張")

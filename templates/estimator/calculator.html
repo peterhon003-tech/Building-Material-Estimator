@@ -36,15 +36,18 @@
       </select>
     </label>
     <label class="duct-only" hidden>{% t "風管闊度 (mm)" %}
-      <select name="stress" id="duct_width">
+      <select name="stress" id="duct_width" data-selected="{{ selected.stress }}">
         <option value="">{% t "請選擇" %}</option>
-        {% for v, label in duct_widths %}<option value="{{ v }}" {% if selected.stress == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </label>
     <label class="duct-only" hidden>{% t "風管高度 (mm)" %}
-      <select name="height" id="duct_height">
+      <select name="height" id="duct_height" data-selected="{{ selected.height }}">
         <option value="">{% t "請選擇" %}</option>
-        {% for v, label in duct_heights %}<option value="{{ v }}" {% if selected.height == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="duct-side-only" hidden>{% t "風管火向" %}
+      <select name="side" id="duct_side" data-selected="{{ selected.side }}">
+        <option value="">{% t "請選擇" %}</option>
       </select>
     </label>
     <label>{% t "4. 總面積 (m²)" %}<span class="muted" style="font-size:12px">{% t "可選，留空只計每 m²" %}</span>
@@ -200,6 +203,7 @@
 {{ span_choices|json_script:"span-choices" }}
 {{ membrane_types|json_script:"membrane-types" }}
 {{ duct_types|json_script:"duct-types" }}
+{{ duct_choices|json_script:"duct-choices" }}
 <script>
 (function () {
   const avail = JSON.parse(document.getElementById("availability").textContent);
@@ -217,6 +221,23 @@
   const dtypes = JSON.parse(document.getElementById("duct-types").textContent);
   const ductWidth = document.getElementById("duct_width");
   const ductHeight = document.getElementById("duct_height");
+  const ductSide = document.getElementById("duct_side");
+  // 闊度、高度範圍和火向按品牌不同：{brand: {widths, heights, sides}}
+  const dchoices = JSON.parse(document.getElementById("duct-choices").textContent);
+  let wantDuct = {w: ductWidth.dataset.selected, h: ductHeight.dataset.selected, s: ductSide.dataset.selected};
+
+  // 按品牌重新填入選項；之前已揀、仍然有效的值會保留（第一次用網址的值）
+  function fillOptions(sel, list, want) {
+    const keep = sel.value || want || "";
+    while (sel.options.length > 1) sel.remove(1);
+    for (const [v, label] of list) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = label;
+      sel.appendChild(o);
+    }
+    sel.value = list.some(function (x) { return x[0] === keep; }) ? keep : "";
+  }
   const stress = document.getElementById("stress");
   const height = document.getElementById("height");
   const heightLabel = document.getElementById("height-label");
@@ -226,9 +247,20 @@
     const isPart = ptypes.includes(type.value);
     const isSpan = mtypes.includes(type.value);
     const isDuct = dtypes.includes(type.value);
+    const dc = dchoices[brand.value] || {widths: [], heights: [], sides: []};
+    const hasSide = isDuct && dc.sides.length > 0;
+    if (isDuct) {
+      fillOptions(ductWidth, dc.widths, wantDuct.w);
+      fillOptions(ductHeight, dc.heights, wantDuct.h);
+      fillOptions(ductSide, dc.sides, wantDuct.s);
+      wantDuct = {w: "", h: "", s: ""};
+    }
     document.querySelectorAll(".duct-only").forEach(function (el) { el.hidden = !isDuct; });
+    document.querySelectorAll(".duct-side-only").forEach(function (el) { el.hidden = !hasSide; });
     ductWidth.disabled = ductHeight.disabled = !isDuct;   // 不是 Vent Duct 時不送出
     ductWidth.required = ductHeight.required = isDuct;
+    ductSide.disabled = !hasSide;                         // 只有分 Duct A / B 的品牌（Durasteel）才送出
+    ductSide.required = hasSide;
     document.querySelectorAll(".partition-only").forEach(function (el) { el.hidden = !isPart; });
     document.querySelectorAll(".dimension-only").forEach(function (el) { el.hidden = !(isPart || isSpan); });
     heightLabel.textContent = isSpan ? heightLabel.dataset.span : heightLabel.dataset.wall;
@@ -646,7 +678,7 @@
     });
     return JSON.stringify({
       brand: D.brand, system_type: D.system_type, hours: D.hours, view: D.view, area: D.area,
-      height: D.height, stress: D.stress, lines: lines });
+      height: D.height, stress: D.stress, side: D.side || "", lines: lines });
   }
 
   // 有調整時，匯出改用「調整後」的內容（POST，不經網址）
