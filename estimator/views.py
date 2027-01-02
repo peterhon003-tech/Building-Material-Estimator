@@ -21,13 +21,13 @@ from django.views.decorators.http import require_POST
 from . import price_import as importer
 from .export import build_calc_xlsx
 from . import services
-from . import vent_duct
 from .hooks import calculation_done
 from .forms import MaterialForm, PriceForm, PriceImportForm
 from .i18n import LANGUAGE_CODES, all_languages, tr
 from .middleware import SESSION_KEY as LANGUAGE_SESSION_KEY
 from . import audit, sorting
-from .models import FireSystem, ImportBatch, Material, MaterialLog, MaterialPrice, StudRule, SystemComponent
+from .models import (FireSystem, ImportBatch, Material, MaterialLog, MaterialPrice, StudRule, SystemComponent,
+                     SystemTypeName)
 from .partition import DEFAULT_STRESS
 
 IMPORT_SESSION_KEY = "price_import_rows"
@@ -86,6 +86,7 @@ def calculator(request):
     hours = request.GET.get("hours", "")
     height_raw = request.GET.get("height", "")
     stress_raw = request.GET.get("stress", "")
+    side_raw = request.GET.get("side", "")
 
     area_raw = request.GET.get("area", "")
     area, area_error = parse_area(area_raw)
@@ -99,7 +100,7 @@ def calculator(request):
             system = services.find_system(brand, int(system_type), int(hours))
         except ValueError:
             system = None
-        part, partition_error = services.parse_partition(system, height_raw, stress_raw)
+        part, partition_error = services.parse_partition(system, height_raw, stress_raw, side_raw)
         if system and not partition_error:
             result = services.calculate(system, include_prices=show_prices(request), area=area,
                                         with_options=True, part=part)
@@ -110,7 +111,7 @@ def calculator(request):
             calculation_done.send(sender=None, request=request, result=result, params={
                 "brand": brand, "system_type": system_type, "hours": hours, "area": area,
                 "view": "material" if request.GET.get("view") == "material" else "price",
-                "height": part.height_mm if part else None, "stress": part.stress if part else None,
+                **services.part_params(part),
             })
         elif not system:
             not_available = True
@@ -119,19 +120,20 @@ def calculator(request):
     shown_types = set(FireSystem.objects.filter(active=True).values_list("system_type", flat=True))
     return render(request, "estimator/calculator.html", {
         "brands": FireSystem.BRAND_CHOICES,
-        "types": [(v, label) for v, label in FireSystem.TYPE_CHOICES if v in shown_types],
+        # 名稱用「系統名稱」頁的設定（未設定 = 預設名稱），次序跟 TYPE_CHOICES
+        "types": [(v, label) for v, label in SystemTypeName.choices() if v in shown_types],
         "hours_choices": FireSystem.HOURS_CHOICES,
         "stress_choices": StudRule.STRESS_CHOICES,
         "selected": {"brand": brand, "system_type": system_type, "hours": hours,
-                     "height": height_raw, "stress": stress_raw or str(DEFAULT_STRESS)},
+                     "height": height_raw, "stress": stress_raw or str(DEFAULT_STRESS), "side": side_raw},
         "availability": services.availability(),
         "partition_choices": services.partition_choices(),
         "partition_types": [str(t) for t in FireSystem.PARTITION_TYPES],
         "span_choices": services.span_choices(),
         "membrane_types": [str(t) for t in FireSystem.MEMBRANE_TYPES],
         "duct_types": [str(t) for t in FireSystem.VENT_DUCT_TYPES],
-        "duct_widths": [(str(w), vent_duct.range_text(w, vent_duct.WIDTHS)) for w in vent_duct.WIDTHS],
-        "duct_heights": [(str(h), vent_duct.range_text(h, vent_duct.HEIGHTS)) for h in vent_duct.HEIGHTS],
+        # 風管闊度、高度範圍和火向按品牌不同（見 vent_duct.RANGES），由網頁按所揀品牌填入選單
+        "duct_choices": services.duct_choices(),
         "result": result,
         "report_links": _report_links(request, result),
         "not_available": not_available,
@@ -158,7 +160,8 @@ def calculator_export(request):
     if not system:
         messages.error(request, tr("請先選擇有效的品牌、系統和耐火時間。"))
         return redirect("calculator")
-    part, part_error = services.parse_partition(system, request.GET.get("height"), request.GET.get("stress"))
+    part, part_error = services.parse_partition(system, request.GET.get("height"), request.GET.get("stress"),
+                                                request.GET.get("side"))
     if part_error:
         messages.error(request, part_error)
         return redirect("calculator")
@@ -172,11 +175,12 @@ def calculator_export(request):
 def _xlsx_response(content, system, with_prices, on_date, adjusted=False, part=None):
     kind = "price" if with_prices else "material"
     extra = "-adjusted" if adjusted else ""
-    type_name = dict(FireSystem.TYPE_CHOICES)[system.system_type].replace(" ", "-")
+    # 檔案名稱刻意用 TYPE_CHOICES 的英文預設名稱，不用「系統名稱」頁的名稱（避免中文檔名問題）
+    type_name = FireSystem.default_type_name(system.system_type).replace(" ", "-")
     if part and system.is_membrane:
         size = f"-span{part.height_mm}"
     elif part and system.is_vent_duct:
-        size = f"-W{part.stress}-H{part.height_mm}"
+        size = f"-W{part.stress}-H{part.height_mm}" + (f"-{part.side}" if getattr(part, "side", "") else "")
     else:
         size = f"-H{part.height_mm}-{part.stress}" if part else ""
     filename = (f"{system.brand}-{type_name}-"
@@ -201,7 +205,7 @@ def calculator_export_adjusted(request):
         return HttpResponseBadRequest(tr("資料格式不正確"))
     if not system:
         return HttpResponseBadRequest(tr("請先選擇有效的品牌、系統和耐火時間。"))
-    part, part_error = services.parse_partition(system, data.get("height"), data.get("stress"))
+    part, part_error = services.parse_partition(system, data.get("height"), data.get("stress"), data.get("side"))
     if part_error:
         return HttpResponseBadRequest(part_error)
     # 價錢權限由伺服器決定：沒有權限或選了「只看材料」，送來的價錢一律忽略

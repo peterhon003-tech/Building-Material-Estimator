@@ -9,6 +9,7 @@ from decimal import Decimal
 from django.apps import apps as django_apps
 from django.contrib import admin
 from django.shortcuts import redirect
+from django.db.models import Case, IntegerField, Value, When
 from django.utils import timezone
 from django.utils.html import format_html_join
 from django.utils.safestring import mark_safe
@@ -18,7 +19,7 @@ from django.contrib.auth.models import User
 from . import audit
 from .i18n import tl, tr
 from .models import (ActivityLog, FeatureSettings, FireSystem, ImportBatch, LoginFailure, Material, SecurityEvent, MaterialLog, MaterialPrice, SpanRule, StudRule, SystemComponent,
-                     UserProfile)
+                     SystemTypeName, UserProfile)
 
 PRICE_FIELDS = ["unit_price", "supplier", "effective_date", "note", "updated_by", "created_at"]
 
@@ -203,7 +204,7 @@ class SystemComponentInline(admin.TabularInline):
     extra = 0
     autocomplete_fields = ["material"]
     fields = ["item_no", "description", "description_en", "material", "material_data", "method", "layers",
-              "spacing_m", "fixed_qty_per_sqm", "wastage_pct", "default_formula_display", "formula",
+              "spacing_m", "fixed_qty_per_sqm", "wastage_pct", "duct_side", "auto_size", "default_formula_display", "formula",
               "formula_values", "qty_preview", "note", "note_en"]
     readonly_fields = ["material_data", "default_formula_display", "formula_values", "qty_preview"]
 
@@ -327,6 +328,36 @@ class FireSystemAdmin(admin.ModelAdmin):
     @admin.action(description=tl("在計價頁隱藏選取的系統"), permissions=["change"])
     def hide_systems(self, request, queryset):
         self._set_active(request, queryset, False, "已隱藏 {n} 個系統。")
+
+
+@admin.register(SystemTypeName)
+class SystemTypeNameAdmin(admin.ModelAdmin):
+    """系統名稱：在列表直接修改中文 / 英文名稱，所有品牌和耐火時間的這個類型都一齊改名。
+
+    留空 = 用預設名稱。不可刪除（清空名稱就會用回預設）；已建立的行不可改類型編號。
+    """
+    list_display = ["system_type", "default_name", "name_zh", "name_en"]
+    list_display_links = ["system_type"]
+    list_editable = ["name_zh", "name_en"]
+    fields = ["system_type", "default_name", "name_zh", "name_en"]
+
+    @admin.display(description=tl("預設名稱"))
+    def default_name(self, obj):
+        return obj.default_name() if obj and obj.system_type is not None else "—"
+
+    def get_ordering(self, request):
+        """次序跟 TYPE_CHOICES（和計價頁下拉選單一樣）。"""
+        order = Case(*[When(system_type=v, then=Value(i)) for i, (v, _) in enumerate(FireSystem.TYPE_CHOICES)],
+                     default=Value(len(FireSystem.TYPE_CHOICES)), output_field=IntegerField())
+        return [order.asc(), "system_type"]
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is not None and obj.pk:
+            return ["system_type", "default_name"]
+        return ["default_name"]
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class UserProfileInline(admin.StackedInline):

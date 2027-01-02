@@ -609,6 +609,30 @@ EN = {
     "請選擇風管闊度和高度。": "Please choose the duct width and height.",
     "風管尺寸超出報告範圍（闊 ≤3660 mm、高 ≤2440 mm），請重新選擇。":
         "The duct size is outside the report (width ≤3660 mm, height ≤2440 mm). Please choose again.",
+    "風管尺寸超出報告範圍（闊 ≤{w} mm、高 ≤{h} mm），請重新選擇。":
+        "The duct size is outside the report (width ≤{w} mm, height ≤{h} mm). Please choose again.",
+    "請選擇風管火向（Duct A 火在外 / Duct B 火在內）。":
+        "Please choose the fire side (Duct A fire outside / Duct B fire inside).",
+    "風管火向": "Fire side",
+    "Duct A（火在外）": "Duct A (fire outside)",
+    "Duct B（火在內）": "Duct B (fire inside)",
+    "兩者": "Both",
+    "只用於要揀 Duct A / B 的風管（例如 Durasteel）：留空 = 兩者都用；A = 只在火在外時用；B = 只在火在內時用":
+        "Only for ducts with a Duct A / B choice (e.g. Durasteel): blank = used for both; "
+        "A = only when fire is outside; B = only when fire is inside",
+    "按重量揀尺寸": "Size by weight",
+    "不用": "No",
+    "吊桿": "Drop rod",
+    "膨脹螺栓": "Expansion anchor",
+    "只用於 Durasteel 風管：計價時按風管重量和報告的吊桿應力上限，自動改用合適尺寸的吊桿 / "
+    "膨脹螺栓（材料編號 FX-M尺寸-ROD / FX-M尺寸-ANCHOR）；找不到時用上面的材料":
+        "Durasteel ducts only: when estimating, use the rod / anchor size that suits the duct weight and the "
+        "report's rod stress limit (material codes FX-M<size>-ROD / FX-M<size>-ANCHOR); the material above is "
+        "used if none is found",
+    "按重量揀：每個吊架約 {kg} kg，{n} 支吊桿，每支 {kn} kN；應力 ≤ {lim} N/mm² 要受力面積 ≥ {need} mm² → M{size}":
+        "Sized by weight: about {kg} kg per hanger, {n} rods, {kn} kN each; stress ≤ {lim} N/mm² needs "
+        "stress area ≥ {need} mm² → M{size}",
+    "（材料表沒有 FX-M{size}-{kind}，暫用配方材料）": " (no FX-M{size}-{kind} in materials; recipe material used)",
     "只有 Vent Duct 系統才可以用「{v}」。": 'Only Vent Duct systems can use "{v}".',
     "請選擇跨度。": "Please choose the span.",
     "跨度不在這個系統的選項內，請重新選擇。": "The span is not an option for this system. Please choose again.",
@@ -633,6 +657,12 @@ EN = {
     "天花膜安裝人工（4 小時）": "Ceiling membrane installation labour (4 hr)",
     "請先選擇品牌": "Choose a brand first",
     "請先選擇系統": "Choose a system first",
+    # ---------- 系統名稱（系統管理）----------
+    "系統名稱": "System names",
+    "類型編號": "Type no.",
+    "預設名稱": "Default name",
+    "留空就用預設名稱": "Leave blank to use the default name",
+    "英文介面使用；留空就用中文名稱": "Used in the English interface; leave blank to use the Chinese name",
 
     # ---------- 測試報告庫（reports app） ----------
     "測試報告庫": "Test report library",

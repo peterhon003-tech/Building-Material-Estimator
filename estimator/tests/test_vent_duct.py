@@ -91,7 +91,7 @@ class VentDuctSeedTests(TestCase):
         return next(l for l in r.lines if l.description == description)
 
     def test_two_systems_created(self):
-        ducts = FireSystem.objects.filter(system_type=8)
+        ducts = FireSystem.objects.filter(brand="PROMAT", system_type=8)
         self.assertEqual(sorted(ducts.values_list("fire_rating_hours", flat=True)), [2, 4])
         self.assertTrue(all(s.report_no == "FSRG 2024/004/001" for s in ducts))
         self.assertFalse(MaterialPrice.objects.filter(
@@ -138,7 +138,7 @@ class VentDuctSeedTests(TestCase):
         self.assertEqual(part.label(), "闊 1221–2440 mm × 高 ≤1220 mm")
 
     def test_duct_variables_rejected_in_other_systems(self):
-        other = FireSystem.objects.filter(brand="DURASTEEL").first()
+        other = FireSystem.objects.filter(brand="DURASTEEL").exclude(system_type=8).first()
         c = SystemComponent(system=other, item_no=99, description="x", material=Material.objects.first(),
                             method="FIXED", formula="4 / 周長")
         with self.assertRaises(ValidationError):

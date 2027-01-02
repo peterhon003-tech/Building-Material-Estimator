@@ -47,7 +47,7 @@ ROUTES = {
     "report_chat_send": ("report_answer", "POST"),
 }
 SKIP = {"login", "logout", "set_language", "password_change", "password_change_done"}
-CALC_KEYS = ["brand", "system_type", "hours", "height", "stress", "area", "view"]
+CALC_KEYS = ["brand", "system_type", "hours", "height", "stress", "side", "area", "view"]
 SECRET_WORDS = ("password", "csrf", "token", "secret")
 
 

@@ -11,7 +11,7 @@ from django.db import transaction
 
 from estimator.audit import log_created
 from estimator.models import (FireSystem, Material, MaterialLog, MaterialPrice, SpanRule, StudRule,
-                              SystemComponent)
+                              SystemComponent, SystemTypeName)
 from estimator.seeds.promat_enclosure import COMPONENTS_EN, DRAWING, MATERIALS, MATERIALS_EN, NOTES_EN, SYSTEMS, UNITS_EN
 from estimator.seeds.durasteel import DURASTEEL, MATERIALS as DURASTEEL_MATERIALS
 from estimator.seeds.durasteel import required_codes as durasteel_codes
@@ -20,6 +20,8 @@ from estimator.seeds.membrane import required_codes as membrane_codes
 from estimator.seeds.partition import PARTITIONS, required_codes
 from estimator.seeds.vent_duct import MATERIALS as VENT_DUCT_MATERIALS, VENT_DUCTS
 from estimator.seeds.vent_duct import required_codes as vent_duct_codes
+from estimator.seeds.durasteel_vent_duct import DURASTEEL_VENT_DUCTS, MATERIALS as DURASTEEL_DUCT_MATERIALS
+from estimator.seeds.durasteel_vent_duct import required_codes as durasteel_duct_codes
 
 ESTIMATOR_GROUP = "估價員"
 ESTIMATOR_PERMS = ["view_material", "view_materialprice"]
@@ -86,6 +88,11 @@ class Command(BaseCommand):
         """PROMATECT-H 風管（FSRG 2024/004/001）：同上，只新增，不覆蓋。"""
         return self._seed_recipes(VENT_DUCT_MATERIALS, VENT_DUCTS, vent_duct_codes, "Vent Duct", verbosity)
 
+    def _seed_durasteel_vent_ducts(self, verbosity=1):
+        """Durasteel 風管（FSRG 2025/004/001）：同上，只新增，不覆蓋。"""
+        return self._seed_recipes(DURASTEEL_DUCT_MATERIALS, DURASTEEL_VENT_DUCTS, durasteel_duct_codes,
+                                  "Durasteel Vent Duct", verbosity)
+
     def _seed_recipes(self, material_rows, specs, codes_for, label, verbosity=1):
         """先建立未有的材料（不設價錢），再建立未有的系統（連 RHS 表，如有）。已有的一律不覆蓋。"""
         new_m = 0
@@ -122,13 +129,15 @@ class Command(BaseCommand):
             for span, z, d, w, t in spec.get("rules", []):
                 SpanRule.objects.create(system=system, max_span_mm=span, min_z_mm3=z, depth_mm=Decimal(d),
                                         width_mm=Decimal(w), thickness_mm=Decimal(t))
-            for item, desc, desc_en, mcode, method, layers, spacing, fixed, waste, note, note_en, formula \
-                    in spec["components"]:
+            for row in spec["components"]:
+                # 第 13 項（可選）：風管火向 "" / "A" / "B"；第 14 項（可選）：按重量揀尺寸 "" / "ROD" / "ANCHOR"
+                item, desc, desc_en, mcode, method, layers, spacing, fixed, waste, note, note_en, formula = row[:12]
                 SystemComponent.objects.create(
                     system=system, item_no=item, description=desc, description_en=desc_en,
                     material=found[mcode], method=method, layers=layers, spacing_m=_dec(spacing),
                     fixed_qty_per_sqm=_dec(fixed), wastage_pct=Decimal(waste), note=note, note_en=note_en,
-                    formula=formula,
+                    formula=formula, duct_side=row[12] if len(row) > 12 else "",
+                    auto_size=row[13] if len(row) > 13 else "",
                 )
             new_s += 1
         return new_m, new_s
@@ -184,6 +193,9 @@ class Command(BaseCommand):
         vd_m, vd_s = self._seed_vent_ducts(options.get("verbosity", 1))
         new_m += vd_m
         new_s += vd_s
+        dd_m, dd_s = self._seed_durasteel_vent_ducts(options.get("verbosity", 1))
+        new_m += dd_m
+        new_s += dd_s
 
         # 英文名稱：只填空白的欄位，不覆蓋管理員已修改的內容
         new_en = 0
@@ -216,6 +228,10 @@ class Command(BaseCommand):
             if changed:
                 c.save(update_fields=changed)
                 new_en += 1
+
+        # 系統名稱：每個類型確保有一行（名稱留空 = 用預設名稱）；日後新增類型會自動出現，已有的不覆蓋
+        for value, _ in FireSystem.TYPE_CHOICES:
+            SystemTypeName.objects.get_or_create(system_type=value)
 
         for name, perms in [(ESTIMATOR_GROUP, ESTIMATOR_PERMS),
                             (PRICE_MANAGER_GROUP, PRICE_MANAGER_PERMS)]:

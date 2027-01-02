@@ -25,9 +25,13 @@ def _partition_info(result, t):
     if not part:
         return []
     if result.system.is_vent_duct:
-        from .vent_duct import HEIGHTS, WIDTHS, range_text
-        return [(t("風管闊度 (mm)"), range_text(part.stress, WIDTHS)),
-                (t("風管高度 (mm)"), range_text(part.height_mm, HEIGHTS))]
+        from .vent_duct import heights, range_text, side_text, widths
+        brand = result.system.brand
+        rows = [(t("風管闊度 (mm)"), range_text(part.stress, widths(brand))),
+                (t("風管高度 (mm)"), range_text(part.height_mm, heights(brand)))]
+        if getattr(part, "side", ""):
+            rows.append((t("風管火向"), t(side_text(part.side))))
+        return rows
     if result.system.is_membrane:
         rows = [(t("RHS 跨度"), f"{part.height_mm} mm")]
         if not getattr(result, "adjusted", False):
